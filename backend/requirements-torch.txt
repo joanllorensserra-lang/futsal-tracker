@@ -1,0 +1,4 @@
+# Opcional: PyTorch + Ultralytics para usar modelos .pt, exportar a ONNX y ENTRENAR modelos propios.
+# Con GPU NVIDIA instala antes PyTorch con CUDA siguiendo https://pytorch.org/get-started/locally/
+-r requirements.txt
+ultralytics>=8.3.0

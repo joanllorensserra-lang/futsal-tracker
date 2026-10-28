@@ -1,0 +1,11 @@
+# Núcleo: servidor + vídeo + inferencia ONNX (sin PyTorch, ~100 MB en total)
+opencv-python-headless>=4.9
+numpy>=1.26
+fastapi>=0.115
+uvicorn[standard]>=0.30
+python-multipart>=0.0.9
+onnxruntime>=1.18
+
+# Desarrollo / tests
+pytest>=8
+httpx>=0.27

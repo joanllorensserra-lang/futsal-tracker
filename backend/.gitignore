@@ -1,0 +1,7 @@
+.venv/
+data/
+models/*.pt
+models/*.onnx
+certs/
+__pycache__/
+.pytest_cache/
