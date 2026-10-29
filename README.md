@@ -45,6 +45,24 @@ encuadre "mirando al futuro", como un operador de cámara.
 | `frontend/src/lib/recorder.ts` | Grabación con MediaRecorder; cada trozo se guarda en IndexedDB **antes** de subirse, con reintentos. Si cae la Wi-Fi del pabellón el original no se pierde. |
 | `training/` | Herramientas para entrenar un modelo específico de fútbol sala. Ver [docs/ENTRENAMIENTO.md](docs/ENTRENAMIENTO.md). |
 
+## Instalación rápida (sin programar)
+
+1. Instala **Python 3.10+** (https://www.python.org/downloads/ — en Windows marca *Add python.exe to PATH*)
+   y **FFmpeg** (Windows: `winget install Gyan.FFmpeg` · Mac: `brew install ffmpeg`).
+2. Descomprime `FutsalTracker.zip` y haz doble clic en:
+   - Windows: `iniciar.bat`
+   - Mac: `iniciar.command` (la primera vez: clic derecho → *Abrir*)
+3. La primera vez instala lo necesario y descarga el modelo (unos minutos). Después aparece:
+   ```
+   En el MÓVIL (misma Wi-Fi):  https://192.168.1.35:8443
+   ```
+4. Abre esa dirección en el móvil, acepta el aviso del certificado y, en iPhone,
+   *Compartir → Añadir a pantalla de inicio* para tenerla como una app.
+
+El ordenador tiene que estar encendido y con la ventana abierta mientras usas la app: es quien hace
+el análisis con IA y guarda los partidos (en `backend/data/`). Si Windows pregunta por el
+cortafuegos, permite el acceso en redes privadas.
+
 ## Cómo ejecutarlo
 
 Requisitos: Python 3.10+, Node 18+, FFmpeg (`brew install ffmpeg`, `sudo apt install ffmpeg`,

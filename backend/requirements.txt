@@ -5,6 +5,7 @@ fastapi>=0.115
 uvicorn[standard]>=0.30
 python-multipart>=0.0.9
 onnxruntime>=1.18
+cryptography>=42      # certificado HTTPS local (run.py)
 
 # Desarrollo / tests
 pytest>=8
