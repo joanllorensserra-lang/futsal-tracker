@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Futsal Tracker</string>
+    <string name="title_activity_main">Futsal Tracker</string>
+    <string name="package_name">es.futsaltracker.app</string>
+    <string name="custom_url_scheme">es.futsaltracker.app</string>
+</resources>

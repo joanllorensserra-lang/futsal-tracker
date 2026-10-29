@@ -3,7 +3,8 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { AnalysisForm, loadSavedSettings } from '../components/AnalysisForm'
 import { Icon, ProgressBar, StatusBadge, TopBar } from '../components/ui'
 import { api, formatBytes, formatDuration, type Match, type MediaKind, type TrackData } from '../lib/api'
-import { downloadBlob, extensionFor, localStore, type RecordingMeta } from '../lib/localStore'
+import { localStore, type RecordingMeta } from '../lib/localStore'
+import { saveRemoteFile } from '../lib/platform'
 
 const VIEWS: { kind: MediaKind; label: string }[] = [
   { kind: 'tracked', label: 'Seguimiento' },
@@ -42,6 +43,35 @@ function Timeline({ track, onSeek }: { track: TrackData; onSeek: (t: number) => 
         onSeek(((e.clientX - r.left) / r.width) * (track.points.length / track.fps))
       }}
     />
+  )
+}
+
+function DownloadButton({ url, filename, label, disabled, primary }: {
+  url: string
+  filename: string
+  label: string
+  disabled?: boolean
+  primary?: boolean
+}) {
+  const [progress, setProgress] = useState<number | null>(null)
+  const [failed, setFailed] = useState(false)
+  const run = async () => {
+    setFailed(false)
+    setProgress(0)
+    try {
+      await saveRemoteFile(url, filename, setProgress)
+    } catch (e) {
+      // Cerrar el menú de compartir sin elegir nada no es un error.
+      if (!/cancel/i.test(String(e))) setFailed(true)
+    } finally {
+      setProgress(null)
+    }
+  }
+  return (
+    <button className={`btn ${primary ? 'primary' : ''}`} disabled={disabled || progress !== null} onClick={run}>
+      <Icon name="download" size={18} />
+      {progress !== null ? `Descargando ${Math.round(progress * 100)}%` : failed ? 'Error, reintentar' : label}
+    </button>
   )
 }
 
@@ -218,17 +248,14 @@ export default function MatchDetail() {
         <div className="card">
           <h3>Descargar</h3>
           <div className="downloads">
-            <a className="btn" href={api.mediaUrl(id, 'original', { download: true })}>
-              <Icon name="download" size={18} /> Vídeo original
-            </a>
-            <a className="btn" aria-disabled={!match.files.annotated}
-              href={match.files.annotated ? api.mediaUrl(id, 'annotated', { download: true, v: version }) : undefined}>
-              <Icon name="download" size={18} /> Con balón identificado
-            </a>
-            <a className={`btn ${match.files.tracked ? 'primary' : ''}`} aria-disabled={!match.files.tracked}
-              href={match.files.tracked ? api.mediaUrl(id, 'tracked', { download: true, v: version }) : undefined}>
-              <Icon name="download" size={18} /> Con seguimiento
-            </a>
+            <DownloadButton url={api.mediaUrl(id, 'original', { download: true })}
+              filename={`${match.title} - original${match.original.slice(match.original.lastIndexOf('.'))}`}
+              label="Vídeo original" />
+            <DownloadButton url={api.mediaUrl(id, 'annotated', { download: true, v: version })}
+              filename={`${match.title} - balon.mp4`} label="Con balón identificado" disabled={!match.files.annotated} />
+            <DownloadButton url={api.mediaUrl(id, 'tracked', { download: true, v: version })}
+              filename={`${match.title} - seguimiento.mp4`} label="Con seguimiento" disabled={!match.files.tracked}
+              primary={match.files.tracked} />
           </div>
           {match.video && (
             <p className="small muted" style={{ marginBottom: 0 }}>
@@ -245,8 +272,7 @@ export default function MatchDetail() {
               La grabación original también está guardada en este dispositivo ({formatBytes(localCopy.bytes)}).
             </p>
             <div className="row">
-              <button className="btn small" onClick={async () =>
-                downloadBlob(await localStore.assemble(localCopy.key), `${localCopy.title}.${extensionFor(localCopy.mime)}`)}>
+              <button className="btn small" onClick={() => localStore.saveCopy(localCopy.key).catch((e) => setError(String(e)))}>
                 <Icon name="download" size={18} /> Guardar en el móvil
               </button>
               <button className="btn small" onClick={async () => {

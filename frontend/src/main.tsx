@@ -7,6 +7,7 @@ import RecordPage from './pages/Record'
 import MatchesPage from './pages/Matches'
 import MatchDetail from './pages/MatchDetail'
 import AnalyzePage from './pages/Analyze'
+import ServerPage from './pages/Server'
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
@@ -18,6 +19,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
           <Route path="/partidos" element={<MatchesPage />} />
           <Route path="/partidos/:id" element={<MatchDetail />} />
           <Route path="/analizar" element={<AnalyzePage />} />
+          <Route path="/servidor" element={<ServerPage />} />
         </Routes>
       </div>
     </BrowserRouter>

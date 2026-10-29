@@ -1,0 +1,16 @@
+{
+  "appId": "es.futsaltracker.app",
+  "appName": "Futsal Tracker",
+  "webDir": "dist",
+  "backgroundColor": "#0b0f14",
+  "server": {
+    "androidScheme": "https",
+    "cleartext": true
+  },
+  "android": {
+    "allowMixedContent": true
+  },
+  "ios": {
+    "contentInset": "never"
+  }
+}

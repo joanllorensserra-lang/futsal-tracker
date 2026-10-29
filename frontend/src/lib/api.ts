@@ -1,6 +1,8 @@
-// Cliente del backend de análisis. Por defecto usa el mismo origen (/api), que en desarrollo
-// Vite reenvía al servidor Python. Se puede apuntar a otro servidor con VITE_API_URL.
-const BASE = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '') ?? ''
+// Cliente del backend de análisis. En la web usa el mismo origen (/api), que en desarrollo Vite
+// reenvía al servidor Python; en la app nativa, la dirección del servidor configurada por el usuario.
+import { getServerUrl } from './platform'
+
+const base = () => getServerUrl()
 
 export type MatchStatus = 'uploading' | 'ready' | 'queued' | 'processing' | 'done' | 'error'
 
@@ -74,7 +76,7 @@ export type MediaKind = 'original' | 'annotated' | 'tracked' | 'thumb'
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response
   try {
-    res = await fetch(BASE + path, init)
+    res = await fetch(base() + path, init)
   } catch {
     throw new Error('No se puede conectar con el servidor de análisis')
   }
@@ -114,7 +116,7 @@ export const api = {
     if (opts.download) q.set('download', 'true')
     if (opts.v) q.set('v', String(Math.round(opts.v)))
     const qs = q.toString()
-    return `${BASE}/api/matches/${id}/media/${kind}${qs ? `?${qs}` : ''}`
+    return `${base()}/api/matches/${id}/media/${kind}${qs ? `?${qs}` : ''}`
   },
 
   // Subida de un archivo completo con progreso (fetch no informa del progreso de subida).
@@ -124,7 +126,7 @@ export const api = {
       const form = new FormData()
       form.append('file', file)
       form.append('title', title)
-      xhr.open('POST', `${BASE}/api/matches`)
+      xhr.open('POST', `${base()}/api/matches`)
       xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total)
       xhr.onload = () => {
         let body: { detail?: string } & Partial<Match> = {}
@@ -146,7 +148,7 @@ export const api = {
   startUpload: (title: string, mime: string) => request<{ id: string }>('/api/uploads', json('POST', { title, mime })),
   // Devuelve el siguiente índice que espera el servidor (o null si la subida ya estaba cerrada).
   putChunk: async (id: string, index: number, blob: Blob): Promise<number | null> => {
-    const res = await fetch(`${BASE}/api/uploads/${id}/chunks/${index}`, { method: 'PUT', body: blob })
+    const res = await fetch(`${base()}/api/uploads/${id}/chunks/${index}`, { method: 'PUT', body: blob })
     if (res.status === 409) {
       const body = await res.json().catch(() => ({}))
       if (body?.detail?.closed) return null

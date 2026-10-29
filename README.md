@@ -45,6 +45,12 @@ encuadre "mirando al futuro", como un operador de cámara.
 | `frontend/src/lib/recorder.ts` | Grabación con MediaRecorder; cada trozo se guarda en IndexedDB **antes** de subirse, con reintentos. Si cae la Wi-Fi del pabellón el original no se pierde. |
 | `training/` | Herramientas para entrenar un modelo específico de fútbol sala. Ver [docs/ENTRENAMIENTO.md](docs/ENTRENAMIENTO.md). |
 
+## App nativa (Android / iPhone)
+
+Hay app nativa hecha con Capacitor: se instala en el móvil, se conecta al ordenador escaneando un
+QR y guarda los vídeos en la galería. El APK de Android se compila solo en GitHub Actions.
+Instrucciones completas en [docs/APP_NATIVA.md](docs/APP_NATIVA.md).
+
 ## Instalación rápida (sin programar)
 
 1. Instala **Python 3.10+** (https://www.python.org/downloads/ — en Windows marca *Add python.exe to PATH*)

@@ -12,7 +12,6 @@ from __future__ import annotations
 import datetime
 import ipaddress
 import shutil
-import socket
 import subprocess
 import sys
 import threading
@@ -22,21 +21,9 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
 from app import config  # noqa: E402
+from app.net import HTTP_PORT, HTTPS_PORT, lan_ip, qr_terminal  # noqa: E402
 
 CERT_DIR = ROOT / "certs"
-HTTPS_PORT = 8443
-HTTP_PORT = 8000
-
-
-def lan_ip() -> str:
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        s.connect(("10.255.255.255", 1))  # no envía nada; solo elige la interfaz de red
-        return s.getsockname()[0]
-    except OSError:
-        return "127.0.0.1"
-    finally:
-        s.close()
 
 
 def check_ffmpeg() -> None:
@@ -101,11 +88,19 @@ def main() -> None:
 
     from app.main import app
 
+    app_url = f"http://{ip}:{HTTP_PORT}"
     print("\n" + "=" * 60)
     print("  FUTSAL TRACKER en marcha")
-    print(f"  En el MÓVIL (misma Wi-Fi):  https://{ip}:{HTTPS_PORT}")
-    print(f"  En este ordenador:          http://localhost:{HTTP_PORT}")
-    print("  El móvil avisará de que el certificado no es de confianza:")
+    print()
+    print("  APP del móvil: 'Escanear código QR' con este código")
+    print(f"  (o escribe {app_url}; también en http://localhost:{HTTP_PORT}/conectar)")
+    try:
+        print(qr_terminal(app_url))
+    except Exception:  # noqa: BLE001 - el QR es una ayuda, no imprescindible
+        pass
+    print(f"  NAVEGADOR del móvil (sin app):  https://{ip}:{HTTPS_PORT}")
+    print(f"  En este ordenador:              http://localhost:{HTTP_PORT}")
+    print("  En el navegador, el móvil avisará de que el certificado no es de confianza:")
     print("  iPhone: 'Mostrar detalles' > 'visitar este sitio web'.")
     print("  Android: 'Configuración avanzada' > 'Acceder'.")
     print("  Para parar: cierra esta ventana o pulsa Ctrl+C.")

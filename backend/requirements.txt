@@ -6,6 +6,7 @@ uvicorn[standard]>=0.30
 python-multipart>=0.0.9
 onnxruntime>=1.18
 cryptography>=42      # certificado HTTPS local (run.py)
+qrcode>=7.4           # QR para conectar la app del móvil
 
 # Desarrollo / tests
 pytest>=8

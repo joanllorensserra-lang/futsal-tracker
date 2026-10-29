@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Icon, ProgressBar } from '../components/ui'
 import { formatBytes, formatDuration } from '../lib/api'
-import { downloadBlob, extensionFor, localStore, type RecordingMeta } from '../lib/localStore'
+import { localStore, type RecordingMeta } from '../lib/localStore'
+import { keepScreenOn } from '../lib/platform'
 import { ChunkUploader, MatchRecorder, pendingRecordings } from '../lib/recorder'
 
 type Phase = 'preview' | 'recording' | 'finishing' | 'failed'
@@ -15,7 +16,7 @@ export default function RecordPage() {
   const videoRef = useRef<HTMLVideoElement>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const recorderRef = useRef<MatchRecorder | null>(null)
-  const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null)
+  const releaseScreenRef = useRef<(() => void) | null>(null)
 
   const [phase, setPhase] = useState<Phase>('preview')
   const [error, setError] = useState<string | null>(null)
@@ -87,7 +88,7 @@ export default function RecordPage() {
       mq.removeEventListener('change', onChange)
       streamRef.current?.getTracks().forEach((t) => t.stop())
       recorderRef.current?.uploader?.stop()
-      void wakeLockRef.current?.release().catch(() => undefined)
+      releaseScreenRef.current?.()
     }
   }, [])
 
@@ -115,13 +116,7 @@ export default function RecordPage() {
       setNow(Date.now())
       setPhase('recording')
       setShowSettings(false)
-      try {
-        wakeLockRef.current = await (navigator as Navigator & {
-          wakeLock?: { request: (t: 'screen') => Promise<{ release: () => Promise<void> }> }
-        }).wakeLock?.request('screen') ?? null
-      } catch {
-        /* sin wake lock: la pantalla puede apagarse */
-      }
+      releaseScreenRef.current = await keepScreenOn()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     }
@@ -132,8 +127,8 @@ export default function RecordPage() {
     if (!rec) return
     setPhase('finishing')
     await rec.stop()
-    void wakeLockRef.current?.release().catch(() => undefined)
-    wakeLockRef.current = null
+    releaseScreenRef.current?.()
+    releaseScreenRef.current = null
     streamRef.current?.getTracks().forEach((t) => t.stop())
     try {
       const match = await rec.uploader!.finish()
@@ -145,10 +140,11 @@ export default function RecordPage() {
   }
 
   const downloadLocal = async (key: string) => {
-    const meta = await localStore.getMeta(key)
-    if (!meta) return
-    const blob = await localStore.assemble(key)
-    downloadBlob(blob, `${meta.title}.${extensionFor(meta.mime)}`)
+    try {
+      await localStore.saveCopy(key)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
   }
 
   const resume = async (meta: RecordingMeta) => {

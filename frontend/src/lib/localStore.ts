@@ -5,6 +5,8 @@
 //  - se puede descargar al móvil al terminar,
 //  - si se cierra la app a mitad, la grabación se puede recuperar y subir después.
 
+import { saveChunks } from './platform'
+
 const DB_NAME = 'futsal-recordings'
 const DB_VERSION = 1
 
@@ -62,15 +64,17 @@ export const localStore = {
   getChunk: (key: string, index: number) =>
     tx<Blob | undefined>(['chunks'], 'readonly', (t) => t.objectStore('chunks').get(chunkKey(key, index))),
 
-  async assemble(key: string): Promise<Blob> {
+  /** Guarda la copia local en el dispositivo (descarga en la web, menú compartir en la app). */
+  async saveCopy(key: string): Promise<void> {
     const meta = await localStore.getMeta(key)
     if (!meta) throw new Error('Grabación no encontrada')
-    const parts: Blob[] = []
-    for (let i = 0; i < meta.chunks; i++) {
-      const c = await localStore.getChunk(key, i)
-      if (c) parts.push(c)
+    async function* parts() {
+      for (let i = 0; i < meta!.chunks; i++) {
+        const c = await localStore.getChunk(key, i)
+        if (c) yield c
+      }
     }
-    return new Blob(parts, { type: meta.mime.split(';')[0] })
+    await saveChunks(parts(), `${meta.title}.${extensionFor(meta.mime)}`, meta.mime.split(';')[0])
   },
 
   async remove(key: string): Promise<void> {
@@ -92,15 +96,4 @@ export function extensionFor(mime: string): string {
   if (mime.includes('webm')) return 'webm'
   if (mime.includes('quicktime')) return 'mov'
   return 'mp4'
-}
-
-export function downloadBlob(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 60_000)
 }

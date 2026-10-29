@@ -1,15 +1,19 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, Navigate } from 'react-router-dom'
 import { Icon } from '../components/ui'
 import { api, type Health } from '../lib/api'
+import { getServerUrl, isNative, needsServerSetup } from '../lib/platform'
 
 export default function Home() {
   const [health, setHealth] = useState<Health | null>(null)
   const [error, setError] = useState(false)
 
   useEffect(() => {
-    api.health().then(setHealth, () => setError(true))
+    if (!needsServerSetup()) api.health().then(setHealth, () => setError(true))
   }, [])
+
+  // En la app nativa, la primera vez hay que decirle dónde está el ordenador con la IA.
+  if (needsServerSetup()) return <Navigate to="/servidor" replace />
 
   return (
     <main className="page">
@@ -50,9 +54,14 @@ export default function Home() {
         {health
           ? `Servidor de análisis conectado · ${health.device.startsWith('cuda') ? 'GPU' : health.device.toUpperCase()} · modelo ${health.default_model}`
           : error
-            ? 'No se encuentra el servidor de análisis. Arráncalo en el ordenador (ver README).'
+            ? isNative ? 'No se encuentra el ordenador. ¿Está en marcha Futsal Tracker y en la misma Wi-Fi?' : 'No se encuentra el servidor de análisis. Arráncalo en el ordenador (ver README).'
             : 'Conectando con el servidor…'}
       </div>
+      {isNative && (
+        <Link to="/servidor" className="server-status" style={{ textDecoration: 'underline' }}>
+          Ordenador: {getServerUrl().replace(/^https?:\/\//, '')} · cambiar
+        </Link>
+      )}
     </main>
   )
 }

@@ -6,11 +6,11 @@ from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import config, jobs, storage
+from . import config, jobs, net, storage
 from .pipeline.analyze import AnalysisSettings, load_track
 from .pipeline.detector import runtime_description
 from .pipeline.video_io import make_thumbnail, probe
@@ -59,6 +59,21 @@ def health():
     models = sorted({p.name for pat in patterns for p in config.MODELS_DIR.glob(pat)} - {config.DEFAULT_MODEL})
     return {"ok": True, "device": runtime_description(config.DEFAULT_MODEL), "default_model": config.DEFAULT_MODEL,
             "custom_models": models}
+
+
+@app.get("/conectar", response_class=HTMLResponse)
+def connect_page():
+    """Página para el ordenador: QR que escanea la app del móvil para conectarse."""
+    url = net.app_url()
+    return f"""<!doctype html><html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Conectar Futsal Tracker</title>
+<style>body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0f14;color:#eef2f6;
+font-family:system-ui,sans-serif;text-align:center}}.qr{{background:#fff;padding:16px;border-radius:16px;
+width:min(320px,80vw);margin:24px auto}}.qr svg{{width:100%;height:auto;display:block}}
+code{{font-size:22px;color:#c8f560}}p{{color:#8a97a8;max-width:420px;margin:8px auto}}</style></head>
+<body><main><h1>Futsal Tracker</h1><p>En la app del móvil: <b>Conectar con el ordenador → Escanear código QR</b></p>
+<div class="qr">{net.qr_svg(url)}</div><p>o escribe la dirección:</p><code>{url}</code>
+<p>El móvil y este ordenador deben estar en la misma Wi-Fi.</p></main></body></html>"""
 
 
 # --- Partidos ----------------------------------------------------------------------------------
