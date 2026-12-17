@@ -139,3 +139,81 @@ export function parseSecondFileName(name: string): { pairId: string; startedAt: 
   const m = /futsal_([a-z0-9]+)_der_(\d{10,})/i.exec(name)
   return m ? { pairId: m[1], startedAt: Number(m[2]) } : null
 }
+
+/**
+ * Une las dos imágenes automáticamente (como Veo Go): busca el solape y la altura en que la parte
+ * derecha de la imagen izquierda coincide con la parte izquierda de la derecha. Compara varios
+ * fotogramas (en gris, pequeños y por bordes, para no depender de la luz de cada móvil).
+ */
+export async function autoAlign(a: HTMLVideoElement, b: HTMLVideoElement, offset: number): Promise<{ overlap: number; dy: number; score: number }> {
+  const H = 120
+  const wa = Math.round((H * a.videoWidth) / a.videoHeight)
+  const wb = Math.round((H * b.videoWidth) / b.videoHeight)
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(wa, wb)
+  canvas.height = H
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!
+
+  const seek = (v: HTMLVideoElement, t: number) =>
+    new Promise<void>((r) => {
+      if (Math.abs(v.currentTime - t) < 0.01) return r()
+      v.addEventListener('seeked', () => r(), { once: true })
+      v.currentTime = t
+    })
+  const grab = (v: HTMLVideoElement, w: number) => {
+    ctx.drawImage(v, 0, 0, w, H)
+    const d = ctx.getImageData(0, 0, w, H).data
+    const g = new Float32Array(w * H)
+    for (let i = 0; i < w * H; i++) g[i] = d[i * 4] * 0.3 + d[i * 4 + 1] * 0.59 + d[i * 4 + 2] * 0.11
+    // Bordes (gradiente): las líneas de la pista y los jugadores coinciden aunque cambie la exposición.
+    const e = new Float32Array(w * H)
+    for (let y = 1; y < H - 1; y++)
+      for (let x = 1; x < w - 1; x++) {
+        const i = y * w + x
+        e[i] = Math.abs(g[i + 1] - g[i - 1]) + Math.abs(g[i + w] - g[i - w])
+      }
+    return e
+  }
+
+  const wasA = a.currentTime
+  const wasB = b.currentTime
+  const dur = Math.min(a.duration, b.duration + offset)
+  const times = [0.2, 0.45, 0.7].map((f) => f * dur).filter((t) => t - offset > 0)
+  const frames: [Float32Array, Float32Array][] = []
+  for (const t of times) {
+    await seek(a, t)
+    await seek(b, t - offset)
+    frames.push([grab(a, wa), grab(b, wb)])
+  }
+  await seek(a, wasA)
+  await seek(b, Math.max(0, wasB))
+
+  let best = { overlap: 0.15, dy: 0, score: Infinity }
+  const maxDy = Math.round(H * 0.12)
+  for (let ovPx = Math.round(wa * 0.03); ovPx <= Math.round(wa * 0.5); ovPx++) {
+    for (let dyPx = -maxDy; dyPx <= maxDy; dyPx++) {
+      let sum = 0
+      let energy = 0
+      let n = 0
+      for (const [ea, eb] of frames) {
+        for (let y = Math.max(2, dyPx + 2); y < Math.min(H - 2, H + dyPx - 2); y += 2) {
+          const yb = y - dyPx
+          for (let x = 0; x < ovPx; x += 2) {
+            const xa = wa - ovPx + x
+            const va = ea[y * wa + xa]
+            const vb = eb[yb * wb + x]
+            sum += Math.abs(va - vb)
+            energy += va + vb
+            n++
+          }
+        }
+      }
+      // Con muy poco solape cualquier cosa "coincide": se exige un mínimo de píxeles comparados.
+      if (n < 400) continue
+      // Diferencia relativa a cuánto detalle hay: el suelo liso no cuenta como coincidencia.
+      const score = sum / (energy + 1)
+      if (score < best.score) best = { overlap: ovPx / wa, dy: dyPx / H, score }
+    }
+  }
+  return best
+}

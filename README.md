@@ -33,9 +33,28 @@ y la app los une en una panorámica por la que se mueve la cámara virtual:
    derecha, con un poco de pista repetida en el centro. Graba en los dos.
 4. Al acabar, en el móvil derecho pulsa **Enviar vídeo** → AirDrop al principal (o guárdalo en
    Archivos). No cambies el nombre del archivo: lleva la hora de inicio para sincronizar.
-5. En el principal, abre el partido → **Añadir vídeo de la cámara derecha**. Ajusta el solape (y el
-   desfase si hace falta) hasta que la imagen encaje, marca la pista sobre la panorámica y analiza:
-   se analizan los dos vídeos y el seguimiento pasa de una imagen a la otra.
+5. En el principal, abre el partido → **Añadir vídeo de la cámara derecha**. La app une las dos
+   imágenes sola (busca dónde coinciden las líneas y los jugadores del centro); si algo no encaja,
+   se corrige con los controles de solape, altura y desfase. Marca la pista y analiza: se analizan
+   los dos vídeos y el seguimiento pasa de una imagen a la otra.
+
+#### Veo Go y esta app
+
+[Veo Go](https://www.veo.com/es/product/veo-go) es la versión de Veo con dos iPhone en lugar de su
+cámara. Lo que hace Veo Go y cómo lo hace esta app:
+
+| | Veo Go | Futsal Tracker |
+|---|---|---|
+| Móviles | 2 iPhone con gran angular (iPhone 11 o posterior, no SE ni 16e), iOS 17+ | 2 móviles con cámara 0,5× (iPhone 11+; también Android) |
+| Emparejar | Escanear un QR | Escanear un QR con la cámara del otro móvil |
+| Montaje | Soporte para los 2 iPhone + trípode con bolsa de agua; cada uno graba media pista | Igual: los dos juntos en un trípode, cada uno media pista y un poco de solape |
+| Consejos | Que se vea toda la pista; no mover el trípode; no hacen falta las líneas | Los mismos (salen en la pantalla de grabar) |
+| Espacio | ~6 GB por móvil y hora | ~2,7 GB por móvil y hora (6 Mbps; se cambia en Ajustes). Avisa si no caben 2 h |
+| Unir las imágenes | En la nube, tras subir los dos vídeos | En el móvil principal, automático (AirDrop del segundo vídeo) |
+| Seguimiento | La IA de Veo sigue la jugada en la nube | La IA sigue la jugada en el móvil (balón o jugadores) |
+| Resultado | Partido panorámico + cámara que sigue; resúmenes automáticos; el partido completo solo se comparte por enlace | MP4 con la cámara que sigue (el tramo que quieras), guardado en Fotos |
+| Precio | Suscripción obligatoria (20 h de grabación al mes, 6 meses de almacenamiento) | Gratis, sin límite de horas, los vídeos son tuyos |
+| No incluye | Estadísticas, Player Spotlight, directo | Resúmenes automáticos de goles, estadísticas, directo |
 
 ## Cómo funciona (igual que Veo, pero en el móvil)
 

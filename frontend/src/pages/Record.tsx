@@ -49,6 +49,16 @@ export default function RecordPage() {
   const [trackInfo, setTrackInfo] = useState('')
   const [title, setTitle] = useState(() => params.get('t') || defaultTitle())
   const [showSettings, setShowSettings] = useState(false)
+  // Horas de grabación que caben en el móvil (como Veo Go, que pide ~6 GB por hora y móvil).
+  const [hoursLeft, setHoursLeft] = useState<number | null>(null)
+  useEffect(() => {
+    void (async () => {
+      const [e, s] = await Promise.all([store.estimate(), store.getSettings()])
+      if (!e || !e.quota) return
+      const bytesPerHour = ((s.bitrate + 128_000) / 8) * 3600
+      setHoursLeft(Math.max(0, e.quota - e.usage) / bytesPerHour)
+    })()
+  }, [])
   const [startedAt, setStartedAt] = useState(0)
   const [now, setNow] = useState(Date.now())
   const [bytes, setBytes] = useState(0)
@@ -262,8 +272,10 @@ export default function RecordPage() {
             <b>Grabar con 2 móviles</b>
             <ol className="small" style={{ margin: 0, paddingLeft: 18, display: 'grid', gap: 4 }}>
               <li>Con el otro móvil abre la <b>Cámara</b>, apunta a este código y toca el enlace.</li>
-              <li>Pon los dos móviles juntos en el medio campo: <b>este</b> mirando a la <b>mitad izquierda</b> y el otro a la derecha, con un poco de pista repetida en el centro.</li>
-              <li>Dale a grabar en los dos (da igual el orden).</li>
+              <li>Pon los dos móviles <b>juntos en el trípode</b>, en horizontal, en alto y en el medio campo: <b>este</b> a la <b>mitad izquierda</b>, el otro a la derecha, con un poco de pista repetida en el centro.</li>
+              <li>Comprueba que entre los dos se ve <b>toda la pista</b> (no hace falta que se vean las líneas).</li>
+              <li>Dale a grabar en los dos (da igual el orden) y <b>no muevas el trípode</b> hasta el final.</li>
+              <li>Al acabar, el otro móvil te envía su vídeo por AirDrop y la app une las dos imágenes sola.</li>
             </ol>
             <div className="row">
               <button className="btn small" onClick={() => setShowQr(false)}>Ocultar</button>
@@ -326,13 +338,18 @@ export default function RecordPage() {
             <div className="rec-side" />
           </div>
         )}
+        {phase === 'preview' && hoursLeft != null && hoursLeft < 2 && (
+          <span className="pill" style={{ background: 'rgba(180,40,40,.8)' }}>
+            Poco espacio: caben ~{hoursLeft < 1 ? `${Math.round(hoursLeft * 60)} min` : `${hoursLeft.toFixed(1)} h`} de vídeo. Libera espacio o baja la calidad en Ajustes.
+          </span>
+        )}
         {phase === 'preview' && (
           <span className="small muted" style={{ textAlign: 'center', maxWidth: 520 }}>
             Coloca el móvil en alto (trípode o grada), en la línea de medio campo, con toda la pista a la vista.
           </span>
         )}
         {phase === 'recording' && (
-          <span className="small muted">No bloquees el móvil ni cambies de app: se cortaría la grabación.</span>
+          <span className="small muted">No bloquees el móvil, no cambies de app y no muevas el trípode.</span>
         )}
       </div>
     </div>

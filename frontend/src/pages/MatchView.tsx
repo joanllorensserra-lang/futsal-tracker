@@ -6,7 +6,7 @@ import { MatchAnalyzer, type AnalyzeProgress } from '../lib/analyzer'
 import { computeCameraPath, cropAt, type CameraPath } from '../lib/camera'
 import { FollowExporter, saveVideo } from '../lib/exporter'
 import { errorText, formatDuration, parseDuration } from '../lib/format'
-import { camRects, layoutOf, mergeAnalyses, panoAspect, parseSecondFileName, secondFileName, syncSecond, type PanoLayout } from '../lib/pano'
+import { autoAlign, camRects, layoutOf, mergeAnalyses, panoAspect, parseSecondFileName, secondFileName, syncSecond, type PanoLayout } from '../lib/pano'
 import { keepScreenOn } from '../lib/platform'
 import { camKey, store, type AnalysisData, type MatchMeta, type Settings } from '../lib/store'
 import { AnalysisBadge } from './Matches'
@@ -30,6 +30,7 @@ export default function MatchView() {
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [adjusting, setAdjusting] = useState(false)
+  const [aligning, setAligning] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
 
   // Marcar la pista: se tocan sus 4 esquinas sobre la imagen completa.
@@ -189,13 +190,43 @@ export default function MatchView() {
       setAnalysis2(null)
       setAdjusting(true)
       setView('full')
-      setNotice(
-        info && match.startedAt
-          ? 'Vídeos sincronizados con la hora de los dos móviles. Ajusta el solape para que la imagen encaje en el centro.'
-          : 'No se sabe la hora de inicio del segundo vídeo: ajusta la sincronización con el control "Desfase" mirando una jugada.',
-      )
+      if (video) await runAutoAlign(m, video, file)
+      if (!(info && match.startedAt)) setNotice('No se sabe la hora de inicio del segundo vídeo (¿se le cambió el nombre?): ajusta el "Desfase" mirando una jugada clara.')
     } catch (e) {
       setError(errorText(e))
+    }
+  }
+
+  // Unión automática: se abren los dos vídeos aparte y se busca dónde encajan.
+  const runAutoAlign = async (m: MatchMeta, a: Blob, b: Blob) => {
+    if (!m.second) return
+    setAligning(true)
+    const open = async (blob: Blob) => {
+      const v = document.createElement('video')
+      v.muted = true
+      v.playsInline = true
+      v.preload = 'auto'
+      v.src = URL.createObjectURL(blob)
+      await new Promise<void>((r, j) => {
+        v.addEventListener('loadeddata', () => r(), { once: true })
+        v.addEventListener('error', () => j(new Error('No se pudo abrir el vídeo')), { once: true })
+      })
+      return v
+    }
+    let va: HTMLVideoElement | null = null
+    let vb: HTMLVideoElement | null = null
+    try {
+      va = await open(a)
+      vb = await open(b)
+      const r = await autoAlign(va, vb, m.second.offset)
+      const cur = (await store.getMatch(id))!
+      if (cur.second) setMatch(await store.updateMatch(id, { second: { ...cur.second, overlap: r.overlap, dy: r.dy } }))
+      setNotice(`Imágenes unidas automáticamente (solape del ${Math.round(r.overlap * 100)}%). Si en el centro algo no encaja, corrígelo con los controles.`)
+    } catch (e) {
+      setError(errorText(e))
+    } finally {
+      for (const v of [va, vb]) if (v) URL.revokeObjectURL(v.src)
+      setAligning(false)
     }
   }
 
@@ -388,7 +419,12 @@ export default function MatchView() {
                       <input id="off" type="range" min={match.second.offset - 2} max={match.second.offset + 2} step={0.02} value={match.second.offset} onChange={(e) => void updateSecond({ offset: Number(e.target.value) })} />
                       <span className="small muted">Pausa en un momento claro (un pase, un chut) y mueve hasta que las dos imágenes coincidan.</span>
                     </div>
-                    <button className="btn primary" onClick={() => { setAdjusting(false); setView('follow'); setNotice(null) }}>Listo</button>
+                    <div className="row">
+                      <button className="btn primary" onClick={() => { setAdjusting(false); setView('follow'); setNotice(null) }} disabled={aligning}>Listo</button>
+                      <button className="btn" disabled={aligning || !video || !video2} onClick={() => video && video2 && void runAutoAlign(match, video, video2)}>
+                        {aligning ? 'Uniendo…' : 'Unir automáticamente'}
+                      </button>
+                    </div>
                   </>
                 ) : (
                   <div className="row">
@@ -623,6 +659,8 @@ function FollowPlayer({
             style={place(0)}
             onLoadedMetadata={(e) => {
               const v = e.currentTarget
+              // Sin esto Safari (y Chrome) no pintan el primer fotograma hasta darle a play.
+              if (v.currentTime === 0) v.currentTime = 0.01
               if (Number.isFinite(v.duration)) setDuration(v.duration)
               onMetadata(v, 0)
             }}
@@ -640,7 +678,10 @@ function FollowPlayer({
               preload="metadata"
               className="second"
               style={{ ...place(1), '--ov': `${(layout.overlap * layout.aspectA) / layout.aspectB}` } as CSSProperties}
-              onLoadedMetadata={(e) => onMetadata(e.currentTarget, 1)}
+              onLoadedMetadata={(e) => {
+                if (e.currentTarget.currentTime === 0) e.currentTarget.currentTime = 0.01
+                onMetadata(e.currentTarget, 1)
+              }}
             />
           )}
           {court && court.length > 0 && (
