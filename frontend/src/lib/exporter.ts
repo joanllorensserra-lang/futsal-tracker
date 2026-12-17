@@ -4,6 +4,7 @@
 // graba con MediaRecorder (el audio original va incluido). Tarda lo mismo que dura el tramo.
 
 import { cropAt, type CameraPath } from './camera'
+import { drawPano, syncSecond, type PanoLayout } from './pano'
 
 export interface ExportOptions {
   from: number
@@ -19,6 +20,8 @@ export class FollowExporter {
   constructor(
     private source: Blob,
     private path: CameraPath,
+    private layout: PanoLayout,
+    private secondSource: Blob | null = null,
   ) {}
 
   stop() {
@@ -27,15 +30,21 @@ export class FollowExporter {
   }
 
   async run(o: ExportOptions): Promise<Blob> {
-    const url = URL.createObjectURL(this.source)
-    const video = document.createElement('video')
+    const makeVideo = (blob: Blob) => {
+      const v = document.createElement('video')
+      v.playsInline = true
+      v.preload = 'auto'
+      v.src = URL.createObjectURL(blob)
+      // El elemento tiene que estar en la página para que iOS lo reproduzca de forma fiable.
+      Object.assign(v.style, { position: 'fixed', width: '2px', height: '2px', opacity: '0', pointerEvents: 'none', left: '0', top: '0' })
+      document.body.appendChild(v)
+      return v
+    }
+    const video = makeVideo(this.source)
+    const url = video.src
     this.video = video
-    video.playsInline = true
-    video.preload = 'auto'
-    video.src = url
-    // El elemento tiene que estar en la página para que iOS lo reproduzca de forma fiable.
-    Object.assign(video.style, { position: 'fixed', width: '2px', height: '2px', opacity: '0', pointerEvents: 'none', left: '0', top: '0' })
-    document.body.appendChild(video)
+    const second = this.layout.two && this.secondSource ? makeVideo(this.secondSource) : null
+    if (second) second.muted = true
 
     const outH = o.outHeight
     const outW = Math.round((outH * 16) / 9 / 2) * 2
@@ -73,13 +82,16 @@ export class FollowExporter {
 
       video.currentTime = o.from
       await new Promise((r) => video.addEventListener('seeked', r, { once: true }))
+      if (second) {
+        await new Promise((r) => (second.readyState >= 1 ? r(null) : second.addEventListener('loadedmetadata', r, { once: true })))
+        second.currentTime = Math.max(0, o.from - this.layout.offset)
+        await new Promise((r) => second.addEventListener('seeked', r, { once: true }))
+      }
 
       const draw = () => {
         const t = video.currentTime
-        const c = cropAt(this.path, t)
-        const vw = video.videoWidth
-        const vh = video.videoHeight
-        ctx.drawImage(video, (c.cx - c.w / 2) * vw, (c.cy - c.h / 2) * vh, c.w * vw, c.h * vh, 0, 0, outW, outH)
+        if (second) syncSecond(video, second, this.layout.offset, 0.12)
+        drawPano(ctx, [video, second], this.layout, cropAt(this.path, t), outW, outH)
         o.onProgress(Math.min(1, (t - o.from) / Math.max(0.1, o.to - o.from)))
       }
       draw()
@@ -102,6 +114,7 @@ export class FollowExporter {
         video.addEventListener('ended', () => resolve(), { once: true })
       })
       video.pause()
+      second?.pause()
       await new Promise<void>((resolve) => {
         recorder.addEventListener('stop', () => resolve(), { once: true })
         recorder.stop()
@@ -112,6 +125,10 @@ export class FollowExporter {
       void audioCtx?.close().catch(() => undefined)
       video.remove()
       URL.revokeObjectURL(url)
+      if (second) {
+        URL.revokeObjectURL(second.src)
+        second.remove()
+      }
     }
   }
 }

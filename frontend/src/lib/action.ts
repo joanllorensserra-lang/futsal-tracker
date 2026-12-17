@@ -17,6 +17,9 @@ export interface ActionResult {
   targets: Target[]
   ballCoverage: number
   actionCoverage: number // balón o jugadores
+  width: number // tamaño de la imagen (o panorámica) en la que están las coordenadas
+  height: number
+  fps: number
 }
 
 function inside(poly: [number, number][], x: number, y: number): boolean {
@@ -91,5 +94,8 @@ export function computeAction(a: AnalysisData, court: Court | undefined): Action
     targets,
     ballCoverage: targets.filter((t) => t.src === 'ball').length / n,
     actionCoverage: targets.filter((t) => t.src !== 'none').length / n,
+    width: W,
+    height: H,
+    fps: a.sampleFps,
   }
 }

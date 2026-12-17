@@ -5,7 +5,7 @@
 // se vio el balón, se mira solo una tesela alrededor; si ahí no está, se analiza todo.
 
 import { BallDetector, DEFAULT_MODEL_URL, tileAround, tileGrid, type FrameDetections, type Tile } from './detector'
-import { store, type AnalysisData, type MatchMeta, type Quality } from './store'
+import { camKey, store, type AnalysisData, type AnalysisSummary, type MatchMeta, type Quality } from './store'
 import type { Detection } from './tracker'
 
 export interface AnalyzeProgress {
@@ -84,17 +84,22 @@ async function seek(video: HTMLVideoElement, t: number) {
 export class MatchAnalyzer {
   private cancelled = false
 
+  private key: string
+
   constructor(
     private match: MatchMeta,
     private onProgress: (p: AnalyzeProgress) => void,
-  ) {}
+    private cam: 'main' | 'second' = 'main',
+  ) {
+    this.key = camKey(match.id, cam)
+  }
 
   cancel() {
     this.cancelled = true
   }
 
   async run(opts: { sampleFps: number; quality: Quality }): Promise<AnalysisData> {
-    const blob = await store.getVideo(this.match)
+    const blob = await store.getVideo(this.match, this.cam)
     const { video, url, duration } = await openVideo(blob)
     const detector = await loadDetector()
     try {
@@ -112,18 +117,16 @@ export class MatchAnalyzer {
       const total = Math.floor(duration * opts.sampleFps)
 
       // Continuar un análisis a medias si es compatible.
-      const prev = await store.getAnalysis(this.match.id)
+      const prev = await store.getAnalysis(this.key)
       const data: AnalysisData =
         prev && prev.sampleFps === opts.sampleFps && prev.width === width && prev.quality === opts.quality && prev.model === detector.modelName
           ? prev
-          : { id: this.match.id, sampleFps: opts.sampleFps, width, height, quality: opts.quality, model: detector.modelName, detections: [], players: [] }
+            : { id: this.key, sampleFps: opts.sampleFps, width, height, quality: opts.quality, model: detector.modelName, detections: [], players: [] }
       data.players ??= []
       data.detections.length = Math.min(data.detections.length, total)
       data.players.length = data.detections.length
 
-      await store.updateMatch(this.match.id, {
-        analysis: { status: 'running', progress: data.detections.length / total, sampleFps: opts.sampleFps, model: detector.modelName },
-      })
+      await this.setSummary({ status: 'running', progress: data.detections.length / total, sampleFps: opts.sampleFps, model: detector.modelName })
 
       let last: Detection | null = null
       let lastAge = 99
@@ -218,11 +221,13 @@ export class MatchAnalyzer {
 
   private async save(data: AnalysisData, progress: number, status: 'running' | 'paused' | 'done', seconds?: number) {
     await store.saveAnalysis(data)
+    await this.setSummary({ status, progress, sampleFps: data.sampleFps, model: data.model, ...(seconds ? { seconds } : {}) })
+  }
+
+  private async setSummary(s: AnalysisSummary) {
     const m = await store.getMatch(this.match.id)
     if (!m) return
-    await store.saveMatch({
-      ...m,
-      analysis: { ...(m.analysis ?? { sampleFps: data.sampleFps, model: data.model }), status, progress, sampleFps: data.sampleFps, model: data.model, ...(seconds ? { seconds } : {}) },
-    })
+    if (this.cam === 'main') await store.saveMatch({ ...m, analysis: { ...m.analysis, ...s } })
+    else if (m.second) await store.saveMatch({ ...m, second: { ...m.second, analysis: { ...m.second.analysis, ...s } } })
   }
 }

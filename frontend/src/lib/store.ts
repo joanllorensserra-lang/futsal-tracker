@@ -22,9 +22,34 @@ export interface MatchMeta {
   /** false mientras se graba (o si la grabación se interrumpió). */
   finished: boolean
   analysis: AnalysisSummary | null
-  /** Esquinas de la pista (0..1), en orden. Las personas fuera de ella (público, banquillo) no cuentan. */
+  /** Esquinas de la pista (0..1 de la imagen completa, o de la panorámica si hay 2 cámaras). */
   court?: [number, number][]
+  /** Hora (reloj del móvil, ms) en que empezó la grabación: sirve para sincronizar 2 móviles. */
+  startedAt?: number
+  /** Grabación con 2 móviles: identificador común y lado de este móvil. */
+  pair?: { id: string; side: 'izq' | 'der' }
+  /** Vídeo de la segunda cámara (la derecha), ya en este móvil. */
+  second?: SecondCam
 }
+
+export interface SecondCam {
+  mime: string
+  chunks: number
+  bytes: number
+  name: string
+  /** Hora de inicio de su grabación (ms) si se conoce. */
+  startedAt: number | null
+  /** Desfase en segundos: instante t del vídeo principal = instante t - offset del derecho. */
+  offset: number
+  /** Parte de la anchura de cada imagen que se solapa en el centro (0..0,5). */
+  overlap: number
+  /** Desplazamiento vertical de la imagen derecha (fracción de la altura). */
+  dy: number
+  analysis: AnalysisSummary | null
+}
+
+/** Clave de los trozos de vídeo / análisis de cada cámara. */
+export const camKey = (id: string, cam: 'main' | 'second') => (cam === 'main' ? id : `${id}~R`)
 
 export interface AnalysisSummary {
   status: 'running' | 'paused' | 'done'
@@ -112,10 +137,18 @@ export const store = {
   putChunk: (id: string, index: number, blob: Blob) =>
     tx(['chunks'], 'readwrite', (t) => t.objectStore('chunks').put(blob, chunkKey(id, index))),
   /** El vídeo completo como un único Blob (no se copia en memoria: Safari lo lee del disco). */
-  async getVideo(m: MatchMeta): Promise<Blob> {
-    const parts = await tx<Blob[]>(['chunks'], 'readonly', (t) => t.objectStore('chunks').getAll(chunkRange(m.id)))
-    if (!parts.length) throw new Error('El vídeo de este partido no está en el móvil')
-    return new Blob(parts, { type: m.mime.split(';')[0] })
+  async getVideo(m: MatchMeta, cam: 'main' | 'second' = 'main'): Promise<Blob> {
+    const key = camKey(m.id, cam)
+    const mime = cam === 'main' ? m.mime : m.second?.mime ?? 'video/mp4'
+    const parts = await tx<Blob[]>(['chunks'], 'readonly', (t) => t.objectStore('chunks').getAll(chunkRange(key)))
+    if (!parts.length) throw new Error(cam === 'main' ? 'El vídeo de este partido no está en el móvil' : 'Falta el vídeo de la segunda cámara')
+    return new Blob(parts, { type: mime.split(';')[0] })
+  },
+  async removeVideo(key: string): Promise<void> {
+    await tx(['chunks', 'analysis'], 'readwrite', (t) => {
+      t.objectStore('chunks').delete(chunkRange(key))
+      t.objectStore('analysis').delete(key)
+    })
   },
 
   getAnalysis: (id: string) =>
@@ -126,8 +159,10 @@ export const store = {
   async removeMatch(id: string): Promise<void> {
     await tx(['chunks', 'matches', 'analysis'], 'readwrite', (t) => {
       t.objectStore('chunks').delete(chunkRange(id))
+      t.objectStore('chunks').delete(chunkRange(camKey(id, 'second')))
       t.objectStore('matches').delete(id)
       t.objectStore('analysis').delete(id)
+      t.objectStore('analysis').delete(camKey(id, 'second'))
     })
   },
 

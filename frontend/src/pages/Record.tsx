@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import qrcode from 'qrcode-generator'
 import { Icon } from '../components/ui'
 import { errorText, formatBytes, formatDuration } from '../lib/format'
 import { keepScreenOn } from '../lib/platform'
@@ -26,6 +27,13 @@ const isBack = (d: MediaDeviceInfo) => /(trasera|back|rear|posterior|environment
 
 export default function RecordPage() {
   const navigate = useNavigate()
+  // Grabación con 2 móviles: el principal (izquierda) muestra un QR; el otro lo escanea y abre
+  // esta misma pantalla como cámara derecha (?par=ID&lado=der).
+  const [params] = useSearchParams()
+  const joinedPair = params.get('par')
+  const isRight = !!joinedPair && params.get('lado') === 'der'
+  const [pairId, setPairId] = useState<string | null>(joinedPair)
+  const [showQr, setShowQr] = useState(false)
   const videoRef = useRef<HTMLVideoElement>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const recorderRef = useRef<MediaRecorder | null>(null)
@@ -39,7 +47,7 @@ export default function RecordPage() {
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
   const [deviceId, setDeviceId] = useState('')
   const [trackInfo, setTrackInfo] = useState('')
-  const [title, setTitle] = useState(defaultTitle)
+  const [title, setTitle] = useState(() => params.get('t') || defaultTitle())
   const [showSettings, setShowSettings] = useState(false)
   const [startedAt, setStartedAt] = useState(0)
   const [now, setNow] = useState(Date.now())
@@ -142,6 +150,7 @@ export default function RecordPage() {
         source: 'recorded',
         finished: false,
         analysis: null,
+        ...(pairId ? { pair: { id: pairId, side: isRight ? ('der' as const) : ('izq' as const) } } : {}),
       }
       await store.saveMatch(meta)
       metaRef.current = meta
@@ -163,6 +172,11 @@ export default function RecordPage() {
           }
         })
       }
+      // Hora exacta de inicio (reloj del móvil, sincronizado por internet): sirve para unir 2 móviles.
+      recorder.addEventListener('start', () => {
+        meta.startedAt = Date.now()
+        void store.saveMatch(meta)
+      }, { once: true })
       recorder.start(CHUNK_MS)
       recorderRef.current = recorder
       setStartedAt(t0)
@@ -170,6 +184,7 @@ export default function RecordPage() {
       setBytes(0)
       setPhase('recording')
       setShowSettings(false)
+      setShowQr(false)
       releaseScreen.current = await keepScreenOn()
     } catch (e) {
       setError(errorText(e))
@@ -216,13 +231,53 @@ export default function RecordPage() {
         ) : (
           <span className="pill">{current && isUltraWide(current) ? 'Gran angular 0,5× · ' : ''}{trackInfo || 'Cámara'}</span>
         )}
+        {pairId && <span className="pill">{isRight ? 'Cámara DERECHA' : 'Cámara IZQUIERDA'}</span>}
         <div style={{ flex: 1 }} />
+        {phase === 'preview' && !isRight && (
+          <button
+            className={`pill-btn ${pairId ? 'on' : ''}`}
+            onClick={() => {
+              if (pairId) {
+                setShowQr((v) => !v)
+              } else {
+                setPairId(newId())
+                setShowQr(true)
+              }
+            }}
+          >
+            2 móviles
+          </button>
+        )}
         {phase === 'preview' && (
           <button className="icon-btn" onClick={() => setShowSettings((v) => !v)} aria-label="Ajustes">
             <Icon name="settings" />
           </button>
         )}
       </div>
+
+      {showQr && pairId && phase === 'preview' && !isRight && (
+        <div className="rec-settings card pair-card">
+          <PairQr url={`${location.origin}${import.meta.env.BASE_URL}grabar?par=${pairId}&lado=der&t=${encodeURIComponent(title)}`} />
+          <div style={{ display: 'grid', gap: 8 }}>
+            <b>Grabar con 2 móviles</b>
+            <ol className="small" style={{ margin: 0, paddingLeft: 18, display: 'grid', gap: 4 }}>
+              <li>Con el otro móvil abre la <b>Cámara</b>, apunta a este código y toca el enlace.</li>
+              <li>Pon los dos móviles juntos en el medio campo: <b>este</b> mirando a la <b>mitad izquierda</b> y el otro a la derecha, con un poco de pista repetida en el centro.</li>
+              <li>Dale a grabar en los dos (da igual el orden).</li>
+            </ol>
+            <div className="row">
+              <button className="btn small" onClick={() => setShowQr(false)}>Ocultar</button>
+              <button className="btn small" onClick={() => { setPairId(null); setShowQr(false) }}>Volver a 1 móvil</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {isRight && phase === 'preview' && (
+        <div className="portrait-hint" style={{ bottom: 200 }}>
+          <span className="pill">Cámara derecha de «{title}»: apunta a la mitad derecha de la pista y pulsa grabar</span>
+        </div>
+      )}
 
       {showSettings && phase === 'preview' && (
         <div className="rec-settings card">
@@ -281,5 +336,21 @@ export default function RecordPage() {
         )}
       </div>
     </div>
+  )
+}
+
+/** Código QR (SVG) con el enlace para que el segundo móvil se una como cámara derecha. */
+function PairQr({ url }: { url: string }) {
+  const qr = qrcode(0, 'M')
+  qr.addData(url)
+  qr.make()
+  const n = qr.getModuleCount()
+  const cells: string[] = []
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) cells.push(`M${c},${r}h1v1h-1z`)
+  return (
+    <svg className="pair-qr" viewBox={`-2 -2 ${n + 4} ${n + 4}`} role="img" aria-label="Código QR para el segundo móvil">
+      <rect x={-2} y={-2} width={n + 4} height={n + 4} fill="#fff" />
+      <path d={cells.join('')} fill="#000" />
+    </svg>
   )
 }

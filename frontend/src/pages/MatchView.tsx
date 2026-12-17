@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { Icon, ProgressBar, TopBar } from '../components/ui'
 import { computeAction, type ActionResult, type Court } from '../lib/action'
@@ -6,8 +6,9 @@ import { MatchAnalyzer, type AnalyzeProgress } from '../lib/analyzer'
 import { computeCameraPath, cropAt, type CameraPath } from '../lib/camera'
 import { FollowExporter, saveVideo } from '../lib/exporter'
 import { errorText, formatDuration, parseDuration } from '../lib/format'
+import { camRects, layoutOf, mergeAnalyses, panoAspect, parseSecondFileName, secondFileName, syncSecond, type PanoLayout } from '../lib/pano'
 import { keepScreenOn } from '../lib/platform'
-import { store, type AnalysisData, type MatchMeta, type Settings } from '../lib/store'
+import { camKey, store, type AnalysisData, type MatchMeta, type Settings } from '../lib/store'
 import { AnalysisBadge } from './Matches'
 
 type View = 'follow' | 'full'
@@ -18,18 +19,25 @@ export default function MatchView() {
   const [match, setMatch] = useState<MatchMeta | null>(null)
   const [video, setVideo] = useState<Blob | null>(null)
   const [videoUrl, setVideoUrl] = useState('')
+  const [video2, setVideo2] = useState<Blob | null>(null)
+  const [video2Url, setVideo2Url] = useState('')
+  const [aspects, setAspects] = useState<[number, number]>([16 / 9, 16 / 9])
   const [analysis, setAnalysis] = useState<AnalysisData | null>(null)
+  const [analysis2, setAnalysis2] = useState<AnalysisData | null>(null)
   const [settings, setSettings] = useState<Settings | null>(null)
   const [view, setView] = useState<View>('follow')
   const [showBall, setShowBall] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [adjusting, setAdjusting] = useState(false)
+  const fileRef = useRef<HTMLInputElement>(null)
 
   // Marcar la pista: se tocan sus 4 esquinas sobre la imagen completa.
   const [editingCourt, setEditingCourt] = useState<Court | null>(null)
 
-  const [progress, setProgress] = useState<AnalyzeProgress | null>(null)
+  const [progress, setProgress] = useState<(AnalyzeProgress & { cam: string }) | null>(null)
   const analyzerRef = useRef<MatchAnalyzer | null>(null)
+  const cancelledRef = useRef(false)
 
   const [exportProgress, setExportProgress] = useState<number | null>(null)
   const [exported, setExported] = useState<Blob | null>(null)
@@ -45,6 +53,18 @@ export default function MatchView() {
     }
     setMatch(m)
     setAnalysis((await store.getAnalysis(id)) ?? null)
+    setAnalysis2((await store.getAnalysis(camKey(id, 'second'))) ?? null)
+  }
+
+  const loadSecond = async (m: MatchMeta) => {
+    if (!m.second) {
+      setVideo2(null)
+      setVideo2Url((u) => (u && URL.revokeObjectURL(u), ''))
+      return
+    }
+    const blob = await store.getVideo(m, 'second')
+    setVideo2(blob)
+    setVideo2Url((u) => (u && URL.revokeObjectURL(u), URL.createObjectURL(blob)))
   }
 
   useEffect(() => {
@@ -53,9 +73,12 @@ export default function MatchView() {
       try {
         let m = await store.getMatch(id)
         if (!m) throw new Error('Partido no encontrado')
-        if (m.analysis?.status === 'running') m = await store.updateMatch(id, { analysis: { ...m.analysis, status: 'paused' } })
+        const fix = (s: MatchMeta['analysis']) => (s?.status === 'running' ? { ...s, status: 'paused' as const } : s)
+        if (m.analysis?.status === 'running' || m.second?.analysis?.status === 'running') {
+          m = await store.updateMatch(id, { analysis: fix(m.analysis), ...(m.second ? { second: { ...m.second, analysis: fix(m.second.analysis) } } : {}) })
+        }
         // Si el móvil suele ponerse en el mismo sitio, se reutiliza la pista del último partido.
-        if (!m.court) {
+        if (!m.court && m.pair?.side !== 'der') {
           const last = await store.getKV<Court>('last-court')
           if (last) {
             m = await store.updateMatch(id, { court: last })
@@ -65,40 +88,57 @@ export default function MatchView() {
         setMatch(m)
         setSettings(await store.getSettings())
         setAnalysis((await store.getAnalysis(id)) ?? null)
+        setAnalysis2((await store.getAnalysis(camKey(id, 'second'))) ?? null)
         const blob = await store.getVideo(m)
         url = URL.createObjectURL(blob)
         setVideo(blob)
         setVideoUrl(url)
+        await loadSecond(m)
       } catch (e) {
         setError(errorText(e))
       }
     })()
     return () => {
+      cancelledRef.current = true
       analyzerRef.current?.cancel()
       exporterRef.current?.stop()
       if (url) URL.revokeObjectURL(url)
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id])
 
-  // Jugada (balón o jugadores) y cámara virtual; se recalcula al cambiar el zoom o la pista.
+  useEffect(() => () => void (video2Url && URL.revokeObjectURL(video2Url)), [video2Url])
+
+  const layout: PanoLayout | null = useMemo(() => (match ? layoutOf(match, aspects[0], aspects[1]) : null), [match, aspects])
+
+  // Jugada (balón o jugadores) y cámara virtual; se recalcula al cambiar el zoom, la pista o la unión.
   const track = useMemo<{ action: ActionResult; path: CameraPath } | null>(() => {
-    if (!analysis || !settings || !analysis.detections.length) return null
-    const action = computeAction(analysis, match?.court)
-    const path = computeCameraPath(action.targets, analysis.width, analysis.height, analysis.sampleFps, { zoom: settings.zoom })
+    if (!analysis || !settings || !layout || !analysis.detections.length) return null
+    const b = layout.two ? analysis2 ?? { ...analysis, detections: [], players: [] } : null
+    const merged = mergeAnalyses(analysis, b, layout)
+    const action = computeAction(merged, match?.court)
+    const path = computeCameraPath(action.targets, merged.width, merged.height, merged.sampleFps, { zoom: settings.zoom })
     return { action, path }
-  }, [analysis, settings, match?.court])
+  }, [analysis, analysis2, settings, layout, match?.court])
 
   const analyze = async () => {
     if (!match || !settings) return
     setError(null)
+    cancelledRef.current = false
     const release = await keepScreenOn()
-    const a = new MatchAnalyzer(match, setProgress)
-    analyzerRef.current = a
     try {
-      setProgress({ progress: match.analysis?.progress ?? 0, done: 0, total: 0, backend: '…', etaS: null, msSeek: 0, msDetect: 0 })
-      const data = await a.run({ sampleFps: settings.sampleFps, quality: settings.quality })
-      const m = await store.getMatch(id)
-      if (m?.analysis) await store.saveMatch({ ...m, analysis: { ...m.analysis, coverage: computeAction(data, m.court).ballCoverage } })
+      const cams: ('main' | 'second')[] = match.second ? ['main', 'second'] : ['main']
+      for (const cam of cams) {
+        if (cancelledRef.current) break
+        const m = (await store.getMatch(id))!
+        const summary = cam === 'main' ? m.analysis : m.second?.analysis
+        if (summary?.status === 'done') continue
+        const label = match.second ? (cam === 'main' ? 'cámara izquierda' : 'cámara derecha') : ''
+        const a = new MatchAnalyzer(m, (p) => setProgress({ ...p, cam: label }), cam)
+        analyzerRef.current = a
+        setProgress({ progress: summary?.progress ?? 0, done: 0, total: 0, backend: '…', etaS: null, msSeek: 0, msDetect: 0, cam: label })
+        await a.run({ sampleFps: settings.sampleFps, quality: settings.quality })
+      }
     } catch (e) {
       setError(errorText(e))
     } finally {
@@ -107,6 +147,11 @@ export default function MatchView() {
       setProgress(null)
       await reload()
     }
+  }
+
+  const pause = () => {
+    cancelledRef.current = true
+    analyzerRef.current?.cancel()
   }
 
   const changeZoom = async (zoom: number) => {
@@ -124,8 +169,53 @@ export default function MatchView() {
     await store.setKV('last-court', court)
   }
 
+  const addSecond = async (file: File) => {
+    if (!match) return
+    setError(null)
+    try {
+      const info = parseSecondFileName(file.name)
+      if (info && match.pair && info.pairId !== match.pair.id) {
+        if (!confirm('Este vídeo parece de otro partido. ¿Añadirlo igualmente?')) return
+      }
+      const key = camKey(id, 'second')
+      await store.removeVideo(key)
+      await store.putChunk(key, 0, file)
+      const offset = info && match.startedAt ? (info.startedAt - match.startedAt) / 1000 : 0
+      const m = await store.updateMatch(id, {
+        second: { mime: file.type || 'video/mp4', chunks: 1, bytes: file.size, name: file.name, startedAt: info?.startedAt ?? null, offset, overlap: 0.15, dy: 0, analysis: null },
+      })
+      setMatch(m)
+      await loadSecond(m)
+      setAnalysis2(null)
+      setAdjusting(true)
+      setView('full')
+      setNotice(
+        info && match.startedAt
+          ? 'Vídeos sincronizados con la hora de los dos móviles. Ajusta el solape para que la imagen encaje en el centro.'
+          : 'No se sabe la hora de inicio del segundo vídeo: ajusta la sincronización con el control "Desfase" mirando una jugada.',
+      )
+    } catch (e) {
+      setError(errorText(e))
+    }
+  }
+
+  const updateSecond = async (patch: Partial<NonNullable<MatchMeta['second']>>) => {
+    if (!match?.second) return
+    setMatch(await store.updateMatch(id, { second: { ...match.second, ...patch } }))
+  }
+
+  const removeSecond = async () => {
+    if (!confirm('¿Quitar el vídeo de la segunda cámara?')) return
+    await store.removeVideo(camKey(id, 'second'))
+    const m = await store.updateMatch(id, { second: undefined })
+    setMatch(m)
+    setAnalysis2(null)
+    await loadSecond(m)
+    setAdjusting(false)
+  }
+
   const exportFollowed = async () => {
-    if (!video || !track || !match) return
+    if (!video || !track || !match || !layout) return
     const from = parseDuration(range.from) || 0
     const to = range.to ? parseDuration(range.to) : match.duration
     if (!Number.isFinite(to) || to <= from) {
@@ -135,7 +225,7 @@ export default function MatchView() {
     setError(null)
     setExported(null)
     const release = await keepScreenOn()
-    const ex = new FollowExporter(video, track.path)
+    const ex = new FollowExporter(video, track.path, layout, video2)
     exporterRef.current = ex
     setExportProgress(0)
     try {
@@ -160,8 +250,9 @@ export default function MatchView() {
     setMatch(await store.updateMatch(id, { title: title.trim() }))
   }
 
-  const onMetadata = async (el: HTMLVideoElement) => {
-    if (!match) return
+  const onMetadata = async (el: HTMLVideoElement, cam: 0 | 1) => {
+    if (el.videoWidth) setAspects((a) => (cam === 0 ? [el.videoWidth / el.videoHeight, a[1]] : [a[0], el.videoWidth / el.videoHeight]))
+    if (!match || cam === 1) return
     const patch: Partial<MatchMeta> = {}
     if (!match.width && el.videoWidth) Object.assign(patch, { width: el.videoWidth, height: el.videoHeight })
     if (!match.duration && Number.isFinite(el.duration)) patch.duration = el.duration
@@ -176,12 +267,15 @@ export default function MatchView() {
       </>
     )
   }
-  if (!match) return null
+  if (!match || !layout) return null
 
-  const a = match.analysis
+  const isRightPhone = match.pair?.side === 'der'
+  const mainDone = match.analysis?.status === 'done'
+  const allDone = mainDone && (!match.second || match.second.analysis?.status === 'done')
+  const partial = Math.round(((match.analysis?.progress ?? 0) + (match.second ? match.second.analysis?.progress ?? 0 : 0)) / (match.second ? 2 : 1) * 100)
   const running = !!progress
   const editing = !!editingCourt
-  const showFull = view === 'full' || editing || !track
+  const showFull = view === 'full' || editing || adjusting || !track
 
   return (
     <>
@@ -198,18 +292,34 @@ export default function MatchView() {
         <input className="title-input" defaultValue={match.title} onBlur={(e) => void rename(e.target.value)} />
         <div className="row">
           <AnalysisBadge m={match} running={running} />
+          {match.second && <span className="badge">2 cámaras</span>}
+          {isRightPhone && <span className="badge">Cámara derecha</span>}
           <span className="small muted">
             {new Date(match.createdAt).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' })}
             {match.duration ? ` · ${formatDuration(match.duration)}` : ''}
           </span>
         </div>
 
+        {isRightPhone && (
+          <section className="card" style={{ display: 'grid', gap: 10 }}>
+            <h3 style={{ margin: 0 }}>Envía este vídeo al móvil principal</h3>
+            <p className="small muted" style={{ margin: 0 }}>
+              Pulsa el botón, elige <b>AirDrop</b> y el otro iPhone (o guárdalo en Archivos / iCloud Drive). En el móvil principal,
+              abre el partido y pulsa <b>Añadir vídeo de la cámara derecha</b>. No le cambies el nombre al archivo: lleva la hora para sincronizar.
+            </p>
+            <button className="btn primary" disabled={!video} onClick={() => video && void saveVideo(video, secondFileName(match.pair!.id, match.startedAt ?? match.createdAt))}>
+              <Icon name="upload" size={18} /> Enviar vídeo
+            </button>
+          </section>
+        )}
+
         {videoUrl && (
           <FollowPlayer
             url={videoUrl}
+            url2={video2Url}
+            layout={layout}
             path={showFull ? null : track?.path ?? null}
             action={showBall ? track?.action ?? null : null}
-            analysis={analysis}
             court={editing ? editingCourt : showFull ? match.court ?? null : null}
             editingCourt={editing}
             onFrameTap={(x, y) => editingCourt && editingCourt.length < 4 && setEditingCourt([...editingCourt, [x, y]])}
@@ -228,9 +338,9 @@ export default function MatchView() {
               <button className="btn" onClick={() => void saveCourt(null)}>Cancelar</button>
             </div>
           </div>
-        ) : (
+        ) : !isRightPhone && (
           <div className="row" style={{ flexWrap: 'nowrap' }}>
-            {track && (
+            {track && !adjusting && (
               <div className="segmented" style={{ flex: 1 }}>
                 <button className={view === 'follow' ? 'active' : ''} onClick={() => setView('follow')}>Sigue la jugada</button>
                 <button className={view === 'full' ? 'active' : ''} onClick={() => setView('full')}>Pista completa</button>
@@ -241,69 +351,122 @@ export default function MatchView() {
         )}
 
         {notice && <div className="notice">{notice}</div>}
-        {!match.court && !editing && (
+        {!match.court && !editing && !isRightPhone && (
           <div className="notice">Marca las 4 esquinas de la pista: así la cámara sigue a los jugadores y no al público.</div>
         )}
         {error && <div className="error">{error}</div>}
 
-        <section className="card" style={{ display: 'grid', gap: 12 }}>
-          <h3 style={{ margin: 0 }}>Seguimiento</h3>
-          {running ? (
-            <>
-              <ProgressBar
-                value={progress.progress}
-                label={`Analizando con la ${progress.backend} del móvil`}
-                detail={progress.etaS != null ? `${Math.round(progress.progress * 100)}% · quedan ~${formatDuration(progress.etaS)}` : `${Math.round(progress.progress * 100)}%`}
-              />
-              <p className="small muted" style={{ margin: 0 }}>
-                Deja la app abierta y el móvil cargando. Si la cierras, el análisis sigue donde se quedó.
-              </p>
-              <button className="btn" onClick={() => analyzerRef.current?.cancel()}>Pausar</button>
-            </>
-          ) : (
-            <>
-              {track ? (
+        {!isRightPhone && (
+          <section className="card" style={{ display: 'grid', gap: 12 }}>
+            <h3 style={{ margin: 0 }}>Dos móviles (panorámica)</h3>
+            {!match.second ? (
+              <>
                 <p className="small muted" style={{ margin: 0 }}>
-                  Balón localizado el {Math.round(track.action.ballCoverage * 100)}% del tiempo; el resto la cámara sigue a los jugadores
-                  ({Math.round(track.action.actionCoverage * 100)}% del partido con la jugada localizada).
-                  {track.action.ballCoverage < 0.4 && ' Para que siga el balón de verdad hace falta un modelo entrenado con tus partidos (Ajustes).'}
+                  {match.pair
+                    ? 'Este partido se grabó con 2 móviles. Cuando te llegue el vídeo del otro móvil (AirDrop → Archivos), añádelo aquí.'
+                    : 'Si grabaste con un segundo móvil apuntando a la otra mitad de la pista, añade su vídeo para unirlos en una sola imagen.'}
                 </p>
-              ) : (
-                <p className="small muted" style={{ margin: 0 }}>
-                  La IA busca el balón y a los jugadores en todo el vídeo, en este móvil. Tarda más que el propio partido: déjalo cargando.
-                </p>
-              )}
-              {a?.status !== 'done' && (
-                <button className="btn primary" onClick={analyze} disabled={!settings || editing}>
-                  <Icon name="analyze" size={18} /> {a && a.progress > 0 ? `Continuar análisis (${Math.round(a.progress * 100)}%)` : 'Analizar partido'}
+                <button className="btn" onClick={() => fileRef.current?.click()} disabled={running}>
+                  <Icon name="upload" size={18} /> Añadir vídeo de la cámara derecha
                 </button>
-              )}
-              {track && settings && (
-                <div className="field">
-                  <label htmlFor="zoom">Zoom de la cámara <output>{settings.zoom.toFixed(1)}×</output></label>
-                  <input id="zoom" type="range" min={1.3} max={3} step={0.1} value={settings.zoom} onChange={(e) => void changeZoom(Number(e.target.value))} />
-                </div>
-              )}
-              {track && (
-                <label className="row small" style={{ gap: 8 }}>
-                  <input type="checkbox" checked={showBall} onChange={(e) => setShowBall(e.target.checked)} /> Mostrar lo que sigue la cámara
-                </label>
-              )}
-              {a?.status === 'done' && (
-                <button className="btn small" onClick={async () => {
-                  if (!confirm('¿Repetir el análisis desde el principio?')) return
-                  await store.deleteAnalysis(id)
-                  await store.updateMatch(id, { analysis: null })
-                  await reload()
-                }}>Volver a analizar</button>
-              )}
-            </>
-          )}
-        </section>
+              </>
+            ) : (
+              <>
+                <p className="small muted" style={{ margin: 0 }}>Cámara derecha: {match.second.name}</p>
+                {adjusting ? (
+                  <>
+                    <div className="field">
+                      <label htmlFor="ov">Solape en el centro <output>{Math.round(match.second.overlap * 100)}%</output></label>
+                      <input id="ov" type="range" min={0} max={0.5} step={0.005} value={match.second.overlap} onChange={(e) => void updateSecond({ overlap: Number(e.target.value) })} />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="dy">Altura de la imagen derecha <output>{Math.round(match.second.dy * 100)}%</output></label>
+                      <input id="dy" type="range" min={-0.15} max={0.15} step={0.005} value={match.second.dy} onChange={(e) => void updateSecond({ dy: Number(e.target.value) })} />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="off">Desfase <output>{match.second.offset.toFixed(2)} s</output></label>
+                      <input id="off" type="range" min={match.second.offset - 2} max={match.second.offset + 2} step={0.02} value={match.second.offset} onChange={(e) => void updateSecond({ offset: Number(e.target.value) })} />
+                      <span className="small muted">Pausa en un momento claro (un pase, un chut) y mueve hasta que las dos imágenes coincidan.</span>
+                    </div>
+                    <button className="btn primary" onClick={() => { setAdjusting(false); setView('follow'); setNotice(null) }}>Listo</button>
+                  </>
+                ) : (
+                  <div className="row">
+                    <button className="btn small" onClick={() => { setAdjusting(true); setView('full') }}>Ajustar la unión</button>
+                    <button className="btn small danger" onClick={removeSecond} disabled={running}>Quitar</button>
+                  </div>
+                )}
+              </>
+            )}
+            <input ref={fileRef} type="file" accept="video/*" hidden onChange={(e) => {
+              const f = e.target.files?.[0]
+              e.target.value = ''
+              if (f) void addSecond(f)
+            }} />
+          </section>
+        )}
+
+        {!isRightPhone && (
+          <section className="card" style={{ display: 'grid', gap: 12 }}>
+            <h3 style={{ margin: 0 }}>Seguimiento</h3>
+            {running ? (
+              <>
+                <ProgressBar
+                  value={progress.progress}
+                  label={`Analizando${progress.cam ? ` la ${progress.cam}` : ''} con la ${progress.backend} del móvil`}
+                  detail={progress.etaS != null ? `${Math.round(progress.progress * 100)}% · quedan ~${formatDuration(progress.etaS)}` : `${Math.round(progress.progress * 100)}%`}
+                />
+                <p className="small muted" style={{ margin: 0 }}>
+                  Deja la app abierta y el móvil cargando. Si la cierras, el análisis sigue donde se quedó.
+                </p>
+                <button className="btn" onClick={pause}>Pausar</button>
+              </>
+            ) : (
+              <>
+                {track ? (
+                  <p className="small muted" style={{ margin: 0 }}>
+                    Balón localizado el {Math.round(track.action.ballCoverage * 100)}% del tiempo; el resto la cámara sigue a los jugadores
+                    ({Math.round(track.action.actionCoverage * 100)}% del partido con la jugada localizada).
+                    {track.action.ballCoverage < 0.4 && ' Para que siga el balón de verdad hace falta un modelo entrenado con tus partidos (Ajustes).'}
+                  </p>
+                ) : (
+                  <p className="small muted" style={{ margin: 0 }}>
+                    La IA busca el balón y a los jugadores en todo el vídeo, en este móvil. Tarda más que el propio partido: déjalo cargando.
+                  </p>
+                )}
+                {!allDone && (
+                  <button className="btn primary" onClick={analyze} disabled={!settings || editing}>
+                    <Icon name="analyze" size={18} /> {partial > 0 ? `Continuar análisis (${partial}%)` : 'Analizar partido'}
+                  </button>
+                )}
+                {track && settings && (
+                  <div className="field">
+                    <label htmlFor="zoom">Zoom de la cámara <output>{settings.zoom.toFixed(1)}×</output></label>
+                    <input id="zoom" type="range" min={1.3} max={3} step={0.1} value={settings.zoom} onChange={(e) => void changeZoom(Number(e.target.value))} />
+                  </div>
+                )}
+                {track && (
+                  <label className="row small" style={{ gap: 8 }}>
+                    <input type="checkbox" checked={showBall} onChange={(e) => setShowBall(e.target.checked)} /> Mostrar lo que sigue la cámara
+                  </label>
+                )}
+                {mainDone && (
+                  <button className="btn small" onClick={async () => {
+                    if (!confirm('¿Repetir el análisis desde el principio?')) return
+                    await store.deleteAnalysis(id)
+                    await store.deleteAnalysis(camKey(id, 'second'))
+                    await store.updateMatch(id, { analysis: null, ...(match.second ? { second: { ...match.second, analysis: null } } : {}) })
+                    await reload()
+                  }}>Volver a analizar</button>
+                )}
+              </>
+            )}
+          </section>
+        )}
 
         <section className="card" style={{ display: 'grid', gap: 12 }}>
           <h3 style={{ margin: 0 }}>Guardar en el móvil</h3>
-          {track && (
+          {track && !isRightPhone && (
             <>
               <div className="form-grid" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
                 <div className="field">
@@ -341,7 +504,7 @@ export default function MatchView() {
             </>
           )}
           <button className="btn" onClick={() => video && void saveVideo(video, match.title)} disabled={!video}>
-            <Icon name="download" size={18} /> Guardar vídeo original (pista completa)
+            <Icon name="download" size={18} /> Guardar vídeo original{match.second ? ' (cámara izquierda)' : ' (pista completa)'}
           </button>
         </section>
       </main>
@@ -349,33 +512,39 @@ export default function MatchView() {
   )
 }
 
-/** Reproductor que recorta el vídeo según la cámara virtual en cada fotograma. */
+/** Reproductor que recorta la imagen (una cámara o la panorámica de dos) según la cámara virtual. */
 function FollowPlayer({
   url,
+  url2,
+  layout,
   path,
   action,
-  analysis,
   court,
   editingCourt,
   onFrameTap,
   onMetadata,
 }: {
   url: string
+  url2: string
+  layout: PanoLayout
   path: CameraPath | null
   action: ActionResult | null
-  analysis: AnalysisData | null
   court: Court | null
   editingCourt: boolean
   onFrameTap: (x: number, y: number) => void
-  onMetadata: (v: HTMLVideoElement) => void
+  onMetadata: (v: HTMLVideoElement, cam: 0 | 1) => void
 }) {
   const boxRef = useRef<HTMLDivElement>(null)
   const stageRef = useRef<HTMLDivElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
+  const video2Ref = useRef<HTMLVideoElement>(null)
   const markRef = useRef<HTMLDivElement>(null)
   const [playing, setPlaying] = useState(false)
   const [time, setTime] = useState(0)
   const [duration, setDuration] = useState(0)
+  const two = layout.two && !!url2
+  const rects = camRects(two ? layout : { ...layout, two: false })
+  const aspect = panoAspect(two ? layout : { ...layout, two: false })
 
   useEffect(() => {
     const v = videoRef.current
@@ -386,27 +555,28 @@ function FollowPlayer({
     const frame = () => {
       const bw = box.clientWidth
       const bh = box.clientHeight
-      const vw = v.videoWidth || 16
-      const vh = v.videoHeight || 9
       let c = cropAt(path, v.currentTime)
       if (!path) {
-        // Pista completa: todo el fotograma dentro del recuadro.
-        const fit = Math.min(bw / vw, bh / vh)
-        c = { cx: 0.5, cy: 0.5, w: bw / (vw * fit), h: bh / (vh * fit) }
+        // Imagen completa (o panorámica) dentro del recuadro.
+        const fit = Math.min(bw / aspect, bh)
+        c = { cx: 0.5, cy: 0.5, w: bw / (aspect * fit), h: bh / fit }
       }
-      // El "escenario" (vídeo + marcas) se dibuja más grande que el recuadro y desplazado.
+      // El "escenario" (vídeos + marcas) se dibuja más grande que el recuadro y desplazado.
       const elW = bw / c.w
       const elH = bh / c.h
       stage.style.width = `${elW}px`
       stage.style.height = `${elH}px`
       stage.style.transform = `translate(${-(c.cx - c.w / 2) * elW}px, ${-(c.cy - c.h / 2) * elH}px)`
+      if (two && video2Ref.current) syncSecond(v, video2Ref.current, layout.offset)
       const mark = markRef.current
       if (mark) {
-        const t = action && analysis ? action.targets[Math.min(action.targets.length - 1, Math.floor(v.currentTime * analysis.sampleFps))] : null
-        if (t && t.src !== 'none' && analysis) {
+        const t = action ? action.targets[Math.min(action.targets.length - 1, Math.floor(v.currentTime * action.fps))] : null
+        if (t && t.src !== 'none' && action) {
+          // Las coordenadas de la jugada están en píxeles de la panorámica (alto = alto del análisis).
+          const H = action.height
           mark.style.display = 'block'
-          mark.style.left = `${(t.x / analysis.width) * 100}%`
-          mark.style.top = `${(t.y / analysis.height) * 100}%`
+          mark.style.left = `${(t.x / (aspect * H)) * 100}%`
+          mark.style.top = `${(t.y / H) * 100}%`
           mark.className = `track-mark ${t.src}`
         } else mark.style.display = 'none'
       }
@@ -414,7 +584,7 @@ function FollowPlayer({
     }
     raf = requestAnimationFrame(frame)
     return () => cancelAnimationFrame(raf)
-  }, [path, action, analysis])
+  }, [path, action, two, aspect, layout.offset])
 
   const toggle = () => {
     const v = videoRef.current
@@ -434,6 +604,13 @@ function FollowPlayer({
     if (x >= 0 && x <= 1 && y >= 0 && y <= 1) onFrameTap(x, y)
   }
 
+  const place = (i: number) => ({
+    left: `${rects[i].x * 100}%`,
+    top: `${rects[i].y * 100}%`,
+    width: `${rects[i].w * 100}%`,
+    height: `${rects[i].h * 100}%`,
+  })
+
   return (
     <div>
       <div className={`follow-box ${editingCourt ? 'editing' : ''}`} ref={boxRef} onClick={onTap}>
@@ -443,16 +620,29 @@ function FollowPlayer({
             src={url}
             playsInline
             preload="metadata"
+            style={place(0)}
             onLoadedMetadata={(e) => {
               const v = e.currentTarget
               if (Number.isFinite(v.duration)) setDuration(v.duration)
-              onMetadata(v)
+              onMetadata(v, 0)
             }}
             onDurationChange={(e) => Number.isFinite(e.currentTarget.duration) && setDuration(e.currentTarget.duration)}
             onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
             onPlay={() => setPlaying(true)}
             onPause={() => setPlaying(false)}
           />
+          {two && (
+            <video
+              ref={video2Ref}
+              src={url2}
+              playsInline
+              muted
+              preload="metadata"
+              className="second"
+              style={{ ...place(1), '--ov': `${(layout.overlap * layout.aspectA) / layout.aspectB}` } as CSSProperties}
+              onLoadedMetadata={(e) => onMetadata(e.currentTarget, 1)}
+            />
+          )}
           {court && court.length > 0 && (
             <svg className="court" viewBox="0 0 1 1" preserveAspectRatio="none">
               <polygon points={court.map(([x, y]) => `${x},${y}`).join(' ')} />

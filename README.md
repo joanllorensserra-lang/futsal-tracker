@@ -21,6 +21,22 @@ después *Compartir → Añadir a pantalla de inicio*).
    seguimiento* genera el MP4 (el tramo que quieras) y *Guardar* lo manda a Fotos. El original con
    la pista completa se conserva siempre.
 
+### Con 2 móviles (una sola cámara panorámica)
+
+Un móvil solo no siempre capta toda la pista con buena calidad. Con dos, cada uno graba una mitad
+y la app los une en una panorámica por la que se mueve la cámara virtual:
+
+1. En el móvil principal: *Grabar* → **2 móviles**. Sale un código QR.
+2. Con el otro móvil, abre la app Cámara, apunta al QR y toca el enlace: se abre la app como
+   *cámara derecha* del mismo partido.
+3. Pon los dos juntos en el medio campo: el principal mirando a la mitad izquierda y el otro a la
+   derecha, con un poco de pista repetida en el centro. Graba en los dos.
+4. Al acabar, en el móvil derecho pulsa **Enviar vídeo** → AirDrop al principal (o guárdalo en
+   Archivos). No cambies el nombre del archivo: lleva la hora de inicio para sincronizar.
+5. En el principal, abre el partido → **Añadir vídeo de la cámara derecha**. Ajusta el solape (y el
+   desfase si hace falta) hasta que la imagen encaje, marca la pista sobre la panorámica y analiza:
+   se analizan los dos vídeos y el seguimiento pasa de una imagen a la otra.
+
 ## Cómo funciona (igual que Veo, pero en el móvil)
 
 Veo graba **toda la pista** con dos lentes gran angular y, después del partido, una IA localiza el
