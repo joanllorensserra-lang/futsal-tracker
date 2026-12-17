@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import type { MatchStatus } from '../lib/api'
 
 export function TopBar({ title, back = '/', right }: { title: string; back?: string; right?: ReactNode }) {
   return (
@@ -31,18 +30,6 @@ export function ProgressBar({ value, label, detail }: { value: number; label?: s
   )
 }
 
-const STATUS_LABEL: Record<MatchStatus, string> = {
-  uploading: 'Subiendo',
-  ready: 'Sin analizar',
-  queued: 'En cola',
-  processing: 'Analizando',
-  done: 'Analizado',
-  error: 'Error',
-}
-
-export function StatusBadge({ status }: { status: MatchStatus }) {
-  return <span className={`badge ${status}`}>{STATUS_LABEL[status]}</span>
-}
 
 const PATHS: Record<string, ReactNode> = {
   back: <path d="M15 18l-6-6 6-6" />,

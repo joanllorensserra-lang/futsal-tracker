@@ -1,59 +1,48 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { StatusBadge, TopBar } from '../components/ui'
-import { api, formatDuration, type Match } from '../lib/api'
+import { Icon, TopBar } from '../components/ui'
+import { formatBytes, formatDuration } from '../lib/format'
+import { store, type MatchMeta } from '../lib/store'
+
+export function AnalysisBadge({ m, running = false }: { m: MatchMeta; running?: boolean }) {
+  const a = m.analysis
+  if (running) return <span className="badge processing">Analizando</span>
+  if (!m.finished) return <span className="badge error">Grabación interrumpida</span>
+  if (!a) return <span className="badge">Sin analizar</span>
+  if (a.status === 'done') return <span className="badge done">Analizado</span>
+  return <span className="badge processing">Analizado {Math.round(a.progress * 100)}%</span>
+}
 
 export default function MatchesPage() {
-  const [matches, setMatches] = useState<Match[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [matches, setMatches] = useState<MatchMeta[] | null>(null)
 
   useEffect(() => {
-    let alive = true
-    const load = () =>
-      api.listMatches().then(
-        (m) => alive && (setMatches(m), setError(null)),
-        (e) => alive && setError(e.message),
-      )
-    void load()
-    // Refresca mientras haya análisis en marcha.
-    const t = setInterval(load, 3000)
-    return () => {
-      alive = false
-      clearInterval(t)
-    }
+    store.listMatches().then(setMatches, () => setMatches([]))
   }, [])
 
   return (
     <>
       <TopBar title="Mis partidos" />
       <main className="page">
-        {error && <div className="error">{error}</div>}
         {matches && matches.length === 0 && (
           <div className="empty">
-            <p>Todavía no hay partidos.</p>
-            <div className="row" style={{ justifyContent: 'center' }}>
-              <Link to="/grabar" className="btn primary">Grabar partido</Link>
-              <Link to="/analizar" className="btn">Subir vídeo</Link>
-            </div>
+            <p>Todavía no hay partidos en este móvil.</p>
+            <Link to="/grabar" className="btn primary">Grabar partido</Link>
           </div>
         )}
         <div className="match-list">
           {matches?.map((m) => (
             <Link key={m.id} to={`/partidos/${m.id}`} className="match-card">
-              <div
-                className="thumb"
-                style={m.files.thumb ? { backgroundImage: `url(${api.mediaUrl(m.id, 'thumb')})` } : undefined}
-              />
+              <div className="thumb" style={{ display: 'grid', placeItems: 'center' }}>
+                <Icon name="ball" size={28} />
+              </div>
               <div className="info">
                 <span className="title">{m.title}</span>
                 <span className="small muted">
-                  {new Date(m.created_at * 1000).toLocaleDateString('es-ES')}
-                  {m.video ? ` · ${formatDuration(m.video.duration)}` : ''}
+                  {new Date(m.createdAt).toLocaleDateString('es-ES')}
+                  {m.duration ? ` · ${formatDuration(m.duration)}` : ''} · {formatBytes(m.bytes)}
                 </span>
-                <div className="row">
-                  <StatusBadge status={m.status} />
-                  {m.status === 'processing' && <span className="small muted">{Math.round(m.progress * 100)}%</span>}
-                </div>
+                <AnalysisBadge m={m} />
               </div>
             </Link>
           ))}

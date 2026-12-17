@@ -1,56 +1,67 @@
-# Futsal Tracker — Fase 1
+# Futsal Tracker
 
-Graba partidos de fútbol sala con el móvil y genera automáticamente un vídeo cuyo encuadre
-**sigue el balón**, detectado con IA (YOLO). Los móviles no se mueven: el seguimiento es un
-recorte digital que se desplaza dentro de la imagen.
+Graba partidos de fútbol sala con el móvil y obtén un vídeo cuya cámara **sigue la jugada**, como
+las cámaras con IA tipo Veo, pero **sin cámara especial, sin suscripción y sin servidor**: todo
+pasa dentro del propio móvil.
 
-Esta es la **fase 1** (un solo móvil). La fase 2 (dos móviles → panorámica) está diseñada en
-[docs/FASE2_DOS_MOVILES.md](docs/FASE2_DOS_MOVILES.md).
+**Abrir la app:** https://joanllorensserra-lang.github.io/futsal-tracker/ (en el iPhone, con Safari;
+después *Compartir → Añadir a pantalla de inicio*).
 
-## Arquitectura
+## Cómo se usa
 
+1. **Grabar:** pon el móvil en alto (trípode o grada), en la línea de medio campo y en horizontal.
+   La app elige sola la cámara **ultra gran angular (0,5×)** para captar toda la pista. Pulsa grabar
+   y no bloquees el móvil ni cambies de app hasta el final.
+2. **Marcar la pista:** en el partido, *Marcar la pista* y toca sus 4 esquinas. Así la IA ignora al
+   público y los banquillos. Se recuerda para el siguiente partido.
+3. **Analizar:** *Analizar partido*. La IA (YOLO) busca el balón y a los jugadores en todo el vídeo
+   **en el móvil**. Tarda más que el propio partido: déjalo cargando. Si se interrumpe, sigue donde
+   se quedó.
+4. **Ver y exportar:** *Sigue la jugada* muestra el partido con la cámara virtual; *Crear vídeo con
+   seguimiento* genera el MP4 (el tramo que quieras) y *Guardar* lo manda a Fotos. El original con
+   la pista completa se conserva siempre.
+
+## Cómo funciona (igual que Veo, pero en el móvil)
+
+Veo graba **toda la pista** con dos lentes gran angular y, después del partido, una IA localiza el
+balón en cada fotograma y mueve una **cámara virtual** (un recorte) por la imagen. Aquí se hace lo
+mismo con la ultra gran angular del móvil:
+
+- **Detección** (`frontend/src/lib/detector.ts`): YOLO11n con ONNX Runtime Web (GPU con WebGPU o
+  CPU con WebAssembly multihilo, se elige la más rápida). La imagen se divide en teselas de 640 px
+  para no perder el balón, que ocupa pocos píxeles; mientras se sigue el balón solo se analiza una
+  tesela a su alrededor.
+- **Seguimiento** (`tracker.ts`): filtro de puntos fijos (focos), Kalman, re-adquisición e
+  interpolación de huecos.
+- **Jugada** (`action.ts`): si no se ve el balón, la cámara sigue el centro de los jugadores que
+  están dentro de la pista.
+- **Cámara virtual** (`camera.ts`): suavizado de fase cero (anticipa la jugada), límites de
+  velocidad y aceleración, zoom ajustable y plano abierto cuando no se sabe dónde está la jugada.
+- **Exportación** (`exporter.ts`): reproduce el original, recorta cada fotograma en un lienzo y lo
+  graba con su audio.
+
+**Límite actual:** el modelo genérico (COCO) reconoce muy bien a las personas pero apenas ve el
+balón de fútbol sala en un plano de toda la pista. Por eso hoy la cámara sigue sobre todo a los
+jugadores. Para seguir el balón de verdad hay que entrenar un modelo con fotogramas de tus
+partidos ([docs/ENTRENAMIENTO.md](docs/ENTRENAMIENTO.md)) y cargarlo en *Ajustes → Modelo de IA*.
+
+## Desarrollo
+
+```bash
+cd frontend
+npm install
+npm run dev        # https://<IP-del-ordenador>:5173 (abrir desde el móvil en la misma Wi-Fi)
 ```
- Móvil (iPhone / Android)                     Ordenador / servidor (Python)
-┌─────────────────────────────┐   HTTPS   ┌──────────────────────────────────────────┐
-│ PWA React + TypeScript      │ ────────▶ │ FastAPI                                  │
-│ · getUserMedia (cámara)     │  trozos   │ · guarda el ORIGINAL intacto             │
-│ · MediaRecorder (grabación) │  de 4 s   │ · cola de análisis (1 a la vez)          │
-│ · copia local en IndexedDB  │           │                                          │
-│ · subida de vídeos          │ ◀──────── │ Pipeline:                                │
-│ · progreso, reproductor,    │  MP4      │  FFmpeg → YOLO (ONNX o PyTorch)          │
-│   descargas                 │           │   → filtro de falsos positivos fijos     │
-└─────────────────────────────┘           │   → Kalman + interpolación de huecos     │
-                                          │   → cámara virtual suavizada             │
-                                          │   → render H.264 + audio (FFmpeg)        │
-                                          └──────────────────────────────────────────┘
-```
 
-**Por qué esta división:** la detección con YOLO de un partido entero (40 min × 30 fps = 72 000
-fotogramas) necesita una GPU o, como mínimo, un ordenador; un navegador móvil no puede hacerlo y
-en iPhone, además, Safari mata las pestañas que consumen mucha memoria. El móvil hace lo que hace
-bien (grabar) y el servidor hace la IA. El análisis es *offline* (sobre el vídeo completo), lo que
-permite cosas imposibles en directo: interpolar cuando un jugador tapa el balón y suavizar el
-encuadre "mirando al futuro", como un operador de cámara.
+El workflow `.github/workflows/web.yml` publica la app en GitHub Pages en cada cambio de
+`frontend/` y `.github/workflows/apps.yml` compila el APK de Android.
 
-### Qué hace cada pieza
+---
 
-| Archivo | Función |
-|---|---|
-| `backend/app/pipeline/detector.py` | YOLO real. Pesos COCO (clase 32 *sports ball*) o un modelo propio con clase *ball*. Backends PyTorch (`.pt`) y ONNX Runtime (`.onnx`, sin PyTorch). Inferencia por teselas opcional para balones pequeños. |
-| `backend/app/pipeline/tracker.py` | Filtro de puntos estáticos (focos del techo, balones de reserva), filtro de Kalman con ventana de búsqueda creciente, re-adquisición con confirmación, interpolación de huecos ≤ 1,2 s y descarte de detecciones aisladas. |
-| `backend/app/pipeline/camera.py` | Cámara virtual: mantiene el encuadre al perder el balón, abre el plano tras 2 s, suavizado gaussiano de fase cero, anticipación y límites de velocidad/aceleración (sin tirones). Zoom ajustable. |
-| `backend/app/pipeline/render.py` | Vídeo anotado (balón, estela, estado, recuadro de la cámara virtual) y recorte subpíxel para el vídeo seguido. |
-| `backend/app/pipeline/analyze.py` | Orquesta todo con progreso y cancelación. Cachea la detección: cambiar zoom/suavidad y reanalizar no repite YOLO. |
-| `backend/app/main.py` | API: subida, subida por trozos durante la grabación, análisis, progreso, trayectoria, descargas (con `Range`, necesario en iPhone). |
-| `frontend/src/lib/recorder.ts` | Grabación con MediaRecorder; cada trozo se guarda en IndexedDB **antes** de subirse, con reintentos. Si cae la Wi-Fi del pabellón el original no se pierde. |
-| `training/` | Herramientas para entrenar un modelo específico de fútbol sala. Ver [docs/ENTRENAMIENTO.md](docs/ENTRENAMIENTO.md). |
+# Modo servidor (opcional)
 
-## App nativa (Android / iPhone)
-
-Hay app nativa hecha con Capacitor: se instala en el móvil, se conecta al ordenador escaneando un
-QR y guarda los vídeos en la galería. El APK de Android se compila solo en GitHub Actions.
-Instrucciones completas en [docs/APP_NATIVA.md](docs/APP_NATIVA.md).
-
+La primera versión analizaba los vídeos en un ordenador con Python. Sigue en `backend/` y es útil
+para entrenar el modelo propio y para analizar en un PC potente. La app web ya no lo necesita.
 ## Instalación rápida (sin programar)
 
 1. Instala **Python 3.10+** (https://www.python.org/downloads/ — en Windows marca *Add python.exe to PATH*)

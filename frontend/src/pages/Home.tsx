@@ -1,19 +1,49 @@
-import { useEffect, useState } from 'react'
-import { Link, Navigate } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
 import { Icon } from '../components/ui'
-import { api, type Health } from '../lib/api'
-import { getServerUrl, isNative, needsServerSetup } from '../lib/platform'
+import { errorText, formatBytes } from '../lib/format'
+import { isIOS, isNative, isStandalone } from '../lib/platform'
+import { newId, store } from '../lib/store'
 
 export default function Home() {
-  const [health, setHealth] = useState<Health | null>(null)
-  const [error, setError] = useState(false)
+  const navigate = useNavigate()
+  const fileRef = useRef<HTMLInputElement>(null)
+  const [space, setSpace] = useState<{ usage: number; quota: number } | null>(null)
+  const [importing, setImporting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    if (!needsServerSetup()) api.health().then(setHealth, () => setError(true))
+    store.estimate().then(setSpace, () => undefined)
   }, [])
 
-  // En la app nativa, la primera vez hay que decirle dónde está el ordenador con la IA.
-  if (needsServerSetup()) return <Navigate to="/servidor" replace />
+  const importVideo = async (file: File) => {
+    setImporting(true)
+    setError(null)
+    try {
+      await store.persist()
+      const id = newId()
+      await store.putChunk(id, 0, file)
+      await store.saveMatch({
+        id,
+        title: file.name.replace(/\.[^.]+$/, ''),
+        createdAt: file.lastModified || Date.now(),
+        mime: file.type || 'video/mp4',
+        chunks: 1,
+        bytes: file.size,
+        duration: 0,
+        width: 0,
+        height: 0,
+        source: 'imported',
+        finished: true,
+        analysis: null,
+      })
+      navigate(`/partidos/${id}`)
+    } catch (e) {
+      setError(errorText(e))
+    } finally {
+      setImporting(false)
+    }
+  }
 
   return (
     <main className="page">
@@ -22,7 +52,7 @@ export default function Home() {
           <Icon name="ball" size={18} /> Futsal Tracker
         </div>
         <h2>Graba el partido. La IA sigue el balón.</h2>
-        <p>Detección real del balón con YOLO y un encuadre digital que lo sigue sin mover el móvil.</p>
+        <p>Todo en este móvil: sin servidor y sin conexión. Grabas toda la pista y después la app crea el vídeo que sigue el balón.</p>
       </section>
 
       <nav className="menu">
@@ -30,38 +60,50 @@ export default function Home() {
           <div className="icon"><Icon name="record" /></div>
           <div>
             <strong>GRABAR PARTIDO</strong>
-            <span>Usa la cámara de este móvil</span>
+            <span>Con la gran angular de este móvil</span>
           </div>
         </Link>
         <Link to="/partidos" className="menu-item">
           <div className="icon"><Icon name="list" /></div>
           <div>
             <strong>MIS PARTIDOS</strong>
-            <span>Ver, editar y descargar</span>
+            <span>Analizar, ver y exportar</span>
           </div>
         </Link>
-        <Link to="/analizar" className="menu-item">
-          <div className="icon"><Icon name="analyze" /></div>
+        <button className="menu-item" onClick={() => fileRef.current?.click()} disabled={importing}>
+          <div className="icon"><Icon name="upload" /></div>
           <div>
-            <strong>ANALIZAR VÍDEO</strong>
-            <span>Sube un vídeo ya grabado</span>
+            <strong>{importing ? 'IMPORTANDO…' : 'IMPORTAR VÍDEO'}</strong>
+            <span>Un partido ya grabado (Fotos o Archivos)</span>
           </div>
-        </Link>
+        </button>
+        <input
+          ref={fileRef}
+          type="file"
+          accept="video/*"
+          hidden
+          onChange={(e) => {
+            const f = e.target.files?.[0]
+            e.target.value = ''
+            if (f) void importVideo(f)
+          }}
+        />
       </nav>
 
-      <div className="server-status">
-        <span className={`dot ${health ? 'ok' : error ? 'err' : ''}`} />
-        {health
-          ? `Servidor de análisis conectado · ${health.device.startsWith('cuda') ? 'GPU' : health.device.toUpperCase()} · modelo ${health.default_model}`
-          : error
-            ? isNative ? 'No se encuentra el ordenador. ¿Está en marcha Futsal Tracker y en la misma Wi-Fi?' : 'No se encuentra el servidor de análisis. Arráncalo en el ordenador (ver README).'
-            : 'Conectando con el servidor…'}
-      </div>
-      {isNative && (
-        <Link to="/servidor" className="server-status" style={{ textDecoration: 'underline' }}>
-          Ordenador: {getServerUrl().replace(/^https?:\/\//, '')} · cambiar
-        </Link>
+      {error && <div className="error">{error}</div>}
+
+      {isIOS && !isStandalone && !isNative && (
+        <div className="notice">
+          Para usarla como una app: pulsa <b>Compartir</b> → <b>Añadir a pantalla de inicio</b> y ábrela desde el icono.
+        </div>
       )}
+
+      <div className="row" style={{ justifyContent: 'space-between' }}>
+        <span className="small muted">
+          {space ? `Espacio usado: ${formatBytes(space.usage)} de ${formatBytes(space.quota)} disponibles` : ''}
+        </span>
+        <Link to="/ajustes" className="btn small"><Icon name="settings" size={18} /> Ajustes</Link>
+      </div>
     </main>
   )
 }
