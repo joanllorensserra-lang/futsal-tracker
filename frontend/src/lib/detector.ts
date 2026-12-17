@@ -103,7 +103,7 @@ export class BallDetector {
    * Detecta balones (y personas) en las teselas indicadas de la imagen del lienzo `ctx` (coordenadas del lienzo).
    * Todas las teselas de una llamada deben tener el mismo tamaño (se analizan en un lote).
    */
-  async detect(ctx: CanvasRenderingContext2D, tiles: Tile[]): Promise<FrameDetections> {
+  async detect(ctx: CanvasRenderingContext2D, tiles: Tile[], opts: { conf?: number; anySize?: boolean } = {}): Promise<FrameDetections> {
     if (!tiles.length) return { balls: [], persons: [] }
     const tw = Math.ceil(tiles[0].w / 32) * 32
     const th = Math.ceil(tiles[0].h / 32) * 32
@@ -148,9 +148,9 @@ export class BallDetector {
         }
         let score = 0
         for (const c of classes) score = Math.max(score, data[base + (4 + c) * anchors + a])
-        if (score < this.conf) continue
-        // Un balón es pequeño y más o menos redondo.
-        if (w > maxSide || h > maxSide) continue
+        if (score < (opts.conf ?? this.conf)) continue
+        // Un balón es pequeño y más o menos redondo (salvo en una foto del balón de cerca).
+        if (!opts.anySize && (w > maxSide || h > maxSide)) continue
         const ratio = w / Math.max(h, 1e-6)
         if (ratio < 0.4 || ratio > 2.5) continue
         balls.push({ x, y, w, h, conf: score })

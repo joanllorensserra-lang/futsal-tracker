@@ -21,6 +21,19 @@ después *Compartir → Añadir a pantalla de inicio*).
    seguimiento* genera el MP4 (el tramo que quieras) y *Guardar* lo manda a Fotos. El original con
    la pista completa se conserva siempre.
 
+### Foto del balón
+
+En **Foto del balón** (inicio, o ⚙️ en la pantalla de grabar) se hace una foto al balón que usáis
+o se elige de la galería. La app lo busca en la foto (o lo marcas tocándolo) y aprende sus colores.
+Al analizar, acepta candidatos más dudosos de la IA pero solo si tienen el color de vuestro balón.
+
+Además, como el móvil no se mueve, la app aprende el **fondo** (suelo, líneas, focos) y descarta
+"balones" que en realidad son parte del fondo: marcas del suelo, reflejos, focos.
+
+Prueba con 20 s de un partido real (balón blanco): sin foto, 0 balones de verdad y 7 errores;
+con foto y fondo, 5 balones de verdad y 1 error. Sigue sin ser un modelo entrenado: con un balón
+de colores llamativos funcionará mejor que con uno blanco (que se parece a las líneas del suelo).
+
 ### Resumen de goles (como los highlights de Veo)
 
 Después del análisis, la sección **Resumen: goles y ocasiones** lista los momentos del partido:

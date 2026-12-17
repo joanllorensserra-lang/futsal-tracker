@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { Icon } from '../components/ui'
 import { errorText, formatBytes } from '../lib/format'
 import { isIOS, isNative, isStandalone } from '../lib/platform'
+import { ballProfile } from '../lib/ballprofile'
 import { newId, store } from '../lib/store'
 
 export default function Home() {
@@ -11,6 +12,10 @@ export default function Home() {
   const [space, setSpace] = useState<{ usage: number; quota: number } | null>(null)
   const [importing, setImporting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [ball, setBall] = useState<string | null>(null)
+  useEffect(() => {
+    void ballProfile.get().then((p) => setBall(p?.thumb ?? null))
+  }, [])
 
   useEffect(() => {
     store.estimate().then(setSpace, () => undefined)
@@ -61,6 +66,13 @@ export default function Home() {
           <div>
             <strong>GRABAR PARTIDO</strong>
             <span>Con la gran angular de este móvil</span>
+          </div>
+        </Link>
+        <Link to="/balon" className="menu-item">
+          <div className="icon">{ball ? <img src={ball} alt="" className="menu-ball" /> : <Icon name="ball" />}</div>
+          <div>
+            <strong>FOTO DEL BALÓN</strong>
+            <span>{ball ? 'Guardada: la IA reconoce vuestro balón' : 'Para que la IA reconozca mejor vuestro balón'}</span>
           </div>
         </Link>
         <Link to="/partidos" className="menu-item">

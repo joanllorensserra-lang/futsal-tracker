@@ -7,6 +7,7 @@ import RecordPage from './pages/Record'
 import MatchesPage from './pages/Matches'
 import MatchView from './pages/MatchView'
 import SettingsPage from './pages/Settings'
+import BallPage from './pages/Ball'
 import { isNative } from './lib/platform'
 
 // Service worker: la app funciona sin conexión y activa el aislamiento entre orígenes que
@@ -30,6 +31,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
           <Route path="/partidos" element={<MatchesPage />} />
           <Route path="/partidos/:id" element={<MatchView />} />
           <Route path="/ajustes" element={<SettingsPage />} />
+          <Route path="/balon" element={<BallPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </div>

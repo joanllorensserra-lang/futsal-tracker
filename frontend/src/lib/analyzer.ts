@@ -5,6 +5,8 @@
 // se vio el balón, se mira solo una tesela alrededor; si ahí no está, se analiza todo.
 
 import { BallDetector, DEFAULT_MODEL_URL, tileAround, tileGrid, type FrameDetections, type Tile } from './detector'
+import { Background } from './background'
+import { ballProfile, rescoreBalls } from './ballprofile'
 import { camKey, store, type AnalysisData, type AnalysisSummary, type MatchMeta, type Quality } from './store'
 import type { Detection } from './tracker'
 
@@ -102,6 +104,9 @@ export class MatchAnalyzer {
     const blob = await store.getVideo(this.match, this.cam)
     const { video, url, duration } = await openVideo(blob)
     const detector = await loadDetector()
+    // Con foto del balón: candidatos más dudosos de la IA, filtrados por el color del balón.
+    const profile = await ballProfile.get()
+    const modelName = profile ? `${detector.modelName}+foto-${profile.createdAt}` : detector.modelName
     try {
       if (!Number.isFinite(duration) || duration <= 0) throw new Error('No se sabe la duración del vídeo')
       const vw = video.videoWidth
@@ -114,19 +119,21 @@ export class MatchAnalyzer {
       canvas.height = height
       const ctx = canvas.getContext('2d', { willReadFrequently: true })!
       const grid = tileGrid(width, height)
+      // Fondo (lo que no se mueve): descarta marcas del suelo, focos o reflejos que parecen el balón.
+      const background = new Background(width, height)
       const total = Math.floor(duration * opts.sampleFps)
 
       // Continuar un análisis a medias si es compatible.
       const prev = await store.getAnalysis(this.key)
       const data: AnalysisData =
-        prev && prev.sampleFps === opts.sampleFps && prev.width === width && prev.quality === opts.quality && prev.model === detector.modelName
+        prev && prev.sampleFps === opts.sampleFps && prev.width === width && prev.quality === opts.quality && prev.model === modelName
           ? prev
-            : { id: this.key, sampleFps: opts.sampleFps, width, height, quality: opts.quality, model: detector.modelName, detections: [], players: [] }
+            : { id: this.key, sampleFps: opts.sampleFps, width, height, quality: opts.quality, model: modelName, detections: [], players: [] }
       data.players ??= []
       data.detections.length = Math.min(data.detections.length, total)
       data.players.length = data.detections.length
 
-      await this.setSummary({ status: 'running', progress: data.detections.length / total, sampleFps: opts.sampleFps, model: detector.modelName })
+      await this.setSummary({ status: 'running', progress: data.detections.length / total, sampleFps: opts.sampleFps, model: modelName })
 
       let last: Detection | null = null
       let lastAge = 99
@@ -150,14 +157,20 @@ export class MatchAnalyzer {
           const t0 = performance.now()
           await seek(video, (i + 0.5) / opts.sampleFps)
           ctx.drawImage(video, 0, 0, width, height)
+          background.update(canvas)
           const t1 = performance.now()
 
           data.players[i] = null
           let dets: Detection[] = []
-          if (tracking && last) dets = (await detector.detect(ctx, [tileAround(last.x, last.y, width, height)])).balls
+          const ballConf = profile ? { conf: 0.05 } : {}
+          const pick = (b: Detection[]) => {
+            const moving = b.filter((d) => !background.isBackground(d))
+            return profile ? rescoreBalls(moving, ctx, profile) : moving
+          }
+          if (tracking && last) dets = pick((await detector.detect(ctx, [tileAround(last.x, last.y, width, height)], ballConf)).balls)
           if (!dets.length) {
-            const full = await this.detectGrid(detector, ctx, grid)
-            dets = full.balls
+            const full = await this.detectGrid(detector, ctx, grid, ballConf)
+            dets = pick(full.balls)
             // Jugadores: posición de los pies (centro abajo de la caja), para seguir la jugada.
             data.players[i] = full.persons.flatMap((p) => [Math.round(p.x), Math.round(p.y + p.h / 2), Math.round(p.h)])
           }
@@ -201,7 +214,7 @@ export class MatchAnalyzer {
     }
   }
 
-  private async detectGrid(detector: BallDetector, ctx: CanvasRenderingContext2D, grid: Tile[]) {
+  private async detectGrid(detector: BallDetector, ctx: CanvasRenderingContext2D, grid: Tile[], opts: { conf?: number } = {}) {
     // Las teselas del mismo tamaño van en un lote (normalmente todas).
     const groups = new Map<string, Tile[]>()
     for (const t of grid) {
@@ -210,7 +223,7 @@ export class MatchAnalyzer {
     }
     const out: FrameDetections = { balls: [], persons: [] }
     for (const tiles of groups.values()) {
-      const r = await detector.detect(ctx, tiles)
+      const r = await detector.detect(ctx, tiles, opts)
       out.balls.push(...r.balls)
       out.persons.push(...r.persons)
     }

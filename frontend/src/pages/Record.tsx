@@ -312,6 +312,9 @@ export default function RecordPage() {
       {showSettings && phase === 'preview' && (
         <div className="rec-settings card">
           <div className="form-grid" style={{ gridTemplateColumns: '1fr' }}>
+            <button className="btn small" style={{ width: 'fit-content' }} onClick={() => navigate('/balon?volver=/grabar')}>
+              <Icon name="ball" size={16} /> Foto del balón (mejora la detección)
+            </button>
             <div className="field">
               <label htmlFor="title">Nombre del partido</label>
               <input id="title" type="text" value={title} onChange={(e) => setTitle(e.target.value)} />
