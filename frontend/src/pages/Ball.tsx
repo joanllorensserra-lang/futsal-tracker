@@ -14,7 +14,8 @@ interface Photo {
 export default function BallPage() {
   const navigate = useNavigate()
   const [params] = useSearchParams()
-  const back = params.get('volver') || '/'
+  // Solo pantallas de la propia app (un enlace manipulado no puede mandarte a otra web).
+  const back = ['/', '/grabar', '/ajustes'].includes(params.get('volver') ?? '') ? params.get('volver')! : '/'
   const cameraRef = useRef<HTMLInputElement>(null)
   const galleryRef = useRef<HTMLInputElement>(null)
   const [current, setCurrent] = useState<BallProfile | null>(null)
