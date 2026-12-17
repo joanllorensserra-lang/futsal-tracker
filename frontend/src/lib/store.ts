@@ -4,6 +4,8 @@
 // Los vídeos se guardan en trozos (los que va dando MediaRecorder cada pocos segundos). Así una
 // grabación nunca se pierde aunque se cierre la app a mitad: lo grabado hasta ese momento queda.
 
+import type { Moment } from './highlights'
+
 const DB_NAME = 'futsal-local'
 const DB_VERSION = 1
 
@@ -24,6 +26,12 @@ export interface MatchMeta {
   analysis: AnalysisSummary | null
   /** Esquinas de la pista (0..1 de la imagen completa, o de la panorámica si hay 2 cámaras). */
   court?: [number, number][]
+  /** Las 2 primeras esquinas son las de una portería (así se sabe dónde están las porterías). */
+  courtOrder?: 'goals-first'
+  /** Ruido ambiente (dB cada step s): los gritos del público ayudan a encontrar los goles. */
+  loudness?: { step: number; db: number[] }
+  /** Momentos del resumen (detectados y/o añadidos a mano). null = aún sin calcular. */
+  moments?: Moment[]
   /** Hora (reloj del móvil, ms) en que empezó la grabación: sirve para sincronizar 2 móviles. */
   startedAt?: number
   /** Grabación con 2 móviles: identificador común y lado de este móvil. */

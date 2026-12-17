@@ -21,6 +21,26 @@ después *Compartir → Añadir a pantalla de inicio*).
    seguimiento* genera el MP4 (el tramo que quieras) y *Guardar* lo manda a Fotos. El original con
    la pista completa se conserva siempre.
 
+### Resumen de goles (como los highlights de Veo)
+
+Después del análisis, la sección **Resumen: goles y ocasiones** lista los momentos del partido:
+
+- **Ocasión:** la jugada llega a la zona de una portería.
+- **Gol probable:** una ocasión seguida de un **saque de centro** (jugadores repartidos en su
+  campo, quietos, y el juego en el medio). En fútbol sala solo se saca de centro tras un gol o al
+  empezar cada parte. Si además hay un **grito del público** justo después, suma confianza.
+
+El sonido se mide mientras se graba (y, en un vídeo importado, escuchándolo acelerado y sin que
+suene, a la vez que el análisis). La pista hay que marcarla **empezando por las 2 esquinas de una
+portería**: así la app sabe dónde están las porterías, esté donde esté el móvil.
+
+Toca un momento para verlo; quita los que no sean, cambia *Gol* / *Ocasión* o añade jugadas a
+mano. **Vídeo de los goles** crea un único vídeo con todos los goles seguidos (con la cámara que
+sigue la jugada y un rótulo "GOL · minuto"); **Resumen con ocasiones** incluye también las
+ocasiones.
+
+Es una detección por reglas, no un modelo entrenado como el de Veo: hay que revisarla.
+
 ### Con 2 móviles (una sola cámara panorámica)
 
 Un móvil solo no siempre capta toda la pista con buena calidad. Con dos, cada uno graba una mitad

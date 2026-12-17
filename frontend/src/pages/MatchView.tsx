@@ -4,7 +4,9 @@ import { Icon, ProgressBar, TopBar } from '../components/ui'
 import { computeAction, type ActionResult, type Court } from '../lib/action'
 import { MatchAnalyzer, type AnalyzeProgress } from '../lib/analyzer'
 import { computeCameraPath, cropAt, type CameraPath } from '../lib/camera'
-import { FollowExporter, saveVideo } from '../lib/exporter'
+import { FollowExporter, saveVideo, type Segment } from '../lib/exporter'
+import { findMoments, type Moment } from '../lib/highlights'
+import { FileLoudness, LOUD_STEP } from '../lib/loudness'
 import { errorText, formatDuration, parseDuration } from '../lib/format'
 import { autoAlign, camRects, layoutOf, mergeAnalyses, panoAspect, parseSecondFileName, secondFileName, syncSecond, type PanoLayout } from '../lib/pano'
 import { keepScreenOn } from '../lib/platform'
@@ -45,6 +47,10 @@ export default function MatchView() {
   const exporterRef = useRef<FollowExporter | null>(null)
   const [range, setRange] = useState({ from: '0:00', to: '' })
   const [outHeight, setOutHeight] = useState(720)
+  const [summaryName, setSummaryName] = useState<string | null>(null)
+  const loudRef = useRef<FileLoudness | null>(null)
+  const [loudProgress, setLoudProgress] = useState<number | null>(null)
+  const controlRef = useRef<PlayerControl | null>(null)
 
   const reload = async () => {
     const m = await store.getMatch(id)
@@ -82,7 +88,8 @@ export default function MatchView() {
         if (!m.court && m.pair?.side !== 'der') {
           const last = await store.getKV<Court>('last-court')
           if (last) {
-            m = await store.updateMatch(id, { court: last })
+            const goalsFirst = await store.getKV<boolean>('last-court-goals-first')
+            m = await store.updateMatch(id, { court: last, ...(goalsFirst ? { courtOrder: 'goals-first' as const } : {}) })
             setNotice('Se ha usado la pista marcada en el último partido. Si el móvil estaba en otro sitio, vuelve a marcarla.')
           }
         }
@@ -103,6 +110,7 @@ export default function MatchView() {
       cancelledRef.current = true
       analyzerRef.current?.cancel()
       exporterRef.current?.stop()
+      loudRef.current?.stop()
       if (url) URL.revokeObjectURL(url)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -113,19 +121,28 @@ export default function MatchView() {
   const layout: PanoLayout | null = useMemo(() => (match ? layoutOf(match, aspects[0], aspects[1]) : null), [match, aspects])
 
   // Jugada (balón o jugadores) y cámara virtual; se recalcula al cambiar el zoom, la pista o la unión.
-  const track = useMemo<{ action: ActionResult; path: CameraPath } | null>(() => {
+  const track = useMemo<{ action: ActionResult; path: CameraPath; merged: AnalysisData } | null>(() => {
     if (!analysis || !settings || !layout || !analysis.detections.length) return null
     const b = layout.two ? analysis2 ?? { ...analysis, detections: [], players: [] } : null
     const merged = mergeAnalyses(analysis, b, layout)
     const action = computeAction(merged, match?.court)
     const path = computeCameraPath(action.targets, merged.width, merged.height, merged.sampleFps, { zoom: settings.zoom })
-    return { action, path }
+    return { action, path, merged }
   }, [analysis, analysis2, settings, layout, match?.court])
+
+  // Momentos del resumen: los detectados, salvo que el usuario ya los haya retocado (se guardan).
+  const autoMoments = useMemo<Moment[]>(() => {
+    if (!track || !match?.court) return []
+    return findMoments(track.merged, track.action, match.court, match.courtOrder === 'goals-first', match.loudness)
+  }, [track, match?.court, match?.courtOrder, match?.loudness])
+  const moments = match?.moments ?? autoMoments
 
   const analyze = async () => {
     if (!match || !settings) return
     setError(null)
     cancelledRef.current = false
+    // El ruido del público se mide a la vez. Tiene que arrancar aquí mismo, dentro del toque.
+    if (!match.loudness) startLoudness()
     const release = await keepScreenOn()
     try {
       const cams: ('main' | 'second')[] = match.second ? ['main', 'second'] : ['main']
@@ -150,9 +167,69 @@ export default function MatchView() {
     }
   }
 
+  // Ruido del público: solo el audio, acelerado y sin que suene. Llamar dentro de un toque.
+  const startLoudness = () => {
+    if (!video || loudRef.current) return
+    try {
+      const fl = new FileLoudness(video, (f) => setLoudProgress(f))
+      loudRef.current = fl
+      setLoudProgress(0)
+      void fl.done.then(async (db) => {
+        loudRef.current = null
+        setLoudProgress(null)
+        if (db) setMatch(await store.updateMatch(id, { loudness: { step: LOUD_STEP, db } }))
+        else if (!cancelledRef.current) setNotice('No se pudo medir el sonido del vídeo (¿no tiene audio?). Los goles se detectan igual, solo con la imagen.')
+      })
+    } catch {
+      loudRef.current = null
+      setLoudProgress(null)
+    }
+  }
+
   const pause = () => {
     cancelledRef.current = true
     analyzerRef.current?.cancel()
+    loudRef.current?.stop()
+  }
+
+  const saveMoments = async (list: Moment[] | undefined) => {
+    setMatch(await store.updateMatch(id, { moments: list }))
+  }
+
+  const addMoment = async () => {
+    const t = controlRef.current?.time() ?? 0
+    const m: Moment = { id: `m${Math.round(t * 10)}`, kind: 'manual', t, from: Math.max(0, t - 8), to: t + 4, side: null, score: 1, why: 'Añadida a mano' }
+    await saveMoments([...moments, m].sort((a, b) => a.t - b.t))
+  }
+
+  const exportSummary = async (kinds: Moment['kind'][]) => {
+    if (!video || !track || !layout) return
+    const chosen = moments.filter((m) => kinds.includes(m.kind))
+    if (!chosen.length) return
+    const label = (m: Moment) => `${m.kind === 'gol' ? 'GOL' : m.kind === 'ocasion' ? 'OCASIÓN' : 'JUGADA'} · ${formatDuration(m.t)}`
+    // Los tramos que se pisan se unen (con el rótulo del primero).
+    const segments: Segment[] = []
+    for (const m of chosen) {
+      const last = segments[segments.length - 1]
+      if (last && m.from <= last.to + 0.5) last.to = Math.max(last.to, m.to)
+      else segments.push({ from: m.from, to: m.to, label: label(m) })
+    }
+    setError(null)
+    setExported(null)
+    setSummaryName(kinds.includes('ocasion') ? 'resumen' : 'goles')
+    const release = await keepScreenOn()
+    const ex = new FollowExporter(video, track.path, layout, video2)
+    exporterRef.current = ex
+    setExportProgress(0)
+    try {
+      setExported(await ex.run({ segments, outHeight, onProgress: setExportProgress }))
+    } catch (e) {
+      setError(errorText(e))
+    } finally {
+      release()
+      exporterRef.current = null
+      setExportProgress(null)
+    }
   }
 
   const changeZoom = async (zoom: number) => {
@@ -166,8 +243,10 @@ export default function MatchView() {
     setEditingCourt(null)
     setNotice(null)
     if (!court) return
-    setMatch(await store.updateMatch(id, { court }))
+    // Se marcan empezando por las 2 esquinas de una portería: así se sabe dónde están.
+    setMatch(await store.updateMatch(id, { court, courtOrder: 'goals-first', moments: undefined }))
     await store.setKV('last-court', court)
+    await store.setKV('last-court-goals-first', true)
   }
 
   const addSecond = async (file: File) => {
@@ -260,7 +339,8 @@ export default function MatchView() {
     exporterRef.current = ex
     setExportProgress(0)
     try {
-      setExported(await ex.run({ from, to, outHeight, onProgress: setExportProgress }))
+      setSummaryName(null)
+      setExported(await ex.run({ segments: [{ from, to }], outHeight, onProgress: setExportProgress }))
     } catch (e) {
       setError(errorText(e))
     } finally {
@@ -354,6 +434,7 @@ export default function MatchView() {
             court={editing ? editingCourt : showFull ? match.court ?? null : null}
             editingCourt={editing}
             onFrameTap={(x, y) => editingCourt && editingCourt.length < 4 && setEditingCourt([...editingCourt, [x, y]])}
+            controlRef={controlRef}
             onMetadata={onMetadata}
           />
         )}
@@ -361,7 +442,7 @@ export default function MatchView() {
         {editing ? (
           <div className="card" style={{ display: 'grid', gap: 10 }}>
             <p className="small" style={{ margin: 0 }}>
-              Toca las <b>4 esquinas de la pista</b> en orden ({editingCourt.length}/4). Así la app no tiene en cuenta al público ni a los banquillos.
+              Toca primero las <b>2 esquinas de una portería</b> y después las otras 2, dando la vuelta a la pista ({editingCourt.length}/4). Así la app sabe dónde están las porterías (para los goles) y no tiene en cuenta al público ni a los banquillos.
             </p>
             <div className="row">
               <button className="btn primary" disabled={editingCourt.length < 4} onClick={() => void saveCourt(editingCourt)}>Guardar pista</button>
@@ -500,6 +581,63 @@ export default function MatchView() {
           </section>
         )}
 
+        {track && !isRightPhone && (
+          <section className="card" style={{ display: 'grid', gap: 12 }}>
+            <h3 style={{ margin: 0 }}>Resumen: goles y ocasiones</h3>
+            {!match.court ? (
+              <p className="small muted" style={{ margin: 0 }}>Marca la pista (empezando por una portería) para que la app encuentre los goles.</p>
+            ) : (
+              <>
+                <p className="small muted" style={{ margin: 0 }}>
+                  {plural(moments.filter((m) => m.kind === 'gol').length, 'gol probable', 'goles probables')} y {plural(moments.filter((m) => m.kind === 'ocasion').length, 'ocasión', 'ocasiones')}.
+                  {' '}Detectados por cómo se mueve el juego (llegada a portería y saque de centro después{match.loudness ? ', y el grito del público' : ''}): revísalos, quita los que no lo sean y añade los que falten.
+                  {match.courtOrder !== 'goals-first' && ' Para acertar con las porterías, vuelve a marcar la pista empezando por las esquinas de una portería.'}
+                </p>
+                {moments.length > 0 && (
+                  <ul className="moments">
+                    {moments.map((m) => (
+                      <li key={m.id} className={m.kind}>
+                        <button className="moment-main" onClick={() => controlRef.current?.seek(Math.max(0, m.t - 5))}>
+                          <span className="moment-time">{formatDuration(m.t)}</span>
+                          <span className={`badge ${m.kind === 'gol' ? 'done' : ''}`}>{m.kind === 'gol' ? 'Gol' : m.kind === 'ocasion' ? 'Ocasión' : 'Jugada'}</span>
+                          <span className="small muted">{m.why}</span>
+                        </button>
+                        {m.kind !== 'manual' && (
+                          <button className="btn small" title={m.kind === 'gol' ? 'No fue gol' : 'Fue gol'} onClick={() => void saveMoments(moments.map((x) => (x.id === m.id ? { ...x, kind: x.kind === 'gol' ? 'ocasion' : 'gol' } : x)))}>
+                            {m.kind === 'gol' ? 'No fue gol' : 'Fue gol'}
+                          </button>
+                        )}
+                        <button className="btn small danger" aria-label="Quitar" onClick={() => void saveMoments(moments.filter((x) => x.id !== m.id))}>✕</button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {!match.loudness && (
+                  loudProgress != null ? (
+                    <ProgressBar value={loudProgress} label="Escuchando el partido (gritos del público)" />
+                  ) : (
+                    !running && <button className="btn small" onClick={startLoudness}>Escuchar el sonido del partido (encuentra mejor los goles)</button>
+                  )
+                )}
+                <div className="row">
+                  <button className="btn small" onClick={() => void addMoment()}>+ Añadir jugada en este momento</button>
+                  {match.moments && <button className="btn small" onClick={() => void saveMoments(undefined)}>Volver a detectar</button>}
+                </div>
+                {exportProgress == null && (
+                  <div className="row">
+                    <button className="btn primary" disabled={running || !moments.some((m) => m.kind !== 'ocasion')} onClick={() => void exportSummary(['gol', 'manual'])}>
+                      <Icon name="ball" size={18} /> Vídeo de los goles
+                    </button>
+                    <button className="btn" disabled={running || !moments.length} onClick={() => void exportSummary(['gol', 'ocasion', 'manual'])}>
+                      Resumen con ocasiones
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+          </section>
+        )}
+
         <section className="card" style={{ display: 'grid', gap: 12 }}>
           <h3 style={{ margin: 0 }}>Guardar en el móvil</h3>
           {track && !isRightPhone && (
@@ -533,8 +671,8 @@ export default function MatchView() {
                 </button>
               )}
               {exported && (
-                <button className="btn primary" onClick={() => void saveVideo(exported, `${match.title} (seguimiento)`)}>
-                  <Icon name="download" size={18} /> Guardar vídeo con seguimiento
+                <button className="btn primary" onClick={() => void saveVideo(exported, `${match.title} (${summaryName ?? 'seguimiento'})`)}>
+                  <Icon name="download" size={18} /> {summaryName === 'goles' ? 'Guardar vídeo de los goles' : summaryName ? 'Guardar resumen' : 'Guardar vídeo con seguimiento'}
                 </button>
               )}
             </>
@@ -548,6 +686,13 @@ export default function MatchView() {
   )
 }
 
+interface PlayerControl {
+  seek: (t: number) => void
+  time: () => number
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+
 /** Reproductor que recorta la imagen (una cámara o la panorámica de dos) según la cámara virtual. */
 function FollowPlayer({
   url,
@@ -559,6 +704,7 @@ function FollowPlayer({
   editingCourt,
   onFrameTap,
   onMetadata,
+  controlRef,
 }: {
   url: string
   url2: string
@@ -569,6 +715,7 @@ function FollowPlayer({
   editingCourt: boolean
   onFrameTap: (x: number, y: number) => void
   onMetadata: (v: HTMLVideoElement, cam: 0 | 1) => void
+  controlRef: React.MutableRefObject<PlayerControl | null>
 }) {
   const boxRef = useRef<HTMLDivElement>(null)
   const stageRef = useRef<HTMLDivElement>(null)
@@ -578,6 +725,14 @@ function FollowPlayer({
   const [playing, setPlaying] = useState(false)
   const [time, setTime] = useState(0)
   const [duration, setDuration] = useState(0)
+  useEffect(() => {
+    controlRef.current = {
+      seek: (t: number) => {
+        if (videoRef.current) videoRef.current.currentTime = t
+      },
+      time: () => videoRef.current?.currentTime ?? 0,
+    }
+  }, [controlRef])
   const two = layout.two && !!url2
   const rects = camRects(two ? layout : { ...layout, two: false })
   const aspect = panoAspect(two ? layout : { ...layout, two: false })

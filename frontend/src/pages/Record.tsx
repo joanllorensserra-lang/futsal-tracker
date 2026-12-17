@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import qrcode from 'qrcode-generator'
 import { Icon } from '../components/ui'
 import { errorText, formatBytes, formatDuration } from '../lib/format'
+import { LOUD_STEP, LiveLoudness } from '../lib/loudness'
 import { keepScreenOn } from '../lib/platform'
 import { newId, store, type MatchMeta } from '../lib/store'
 
@@ -49,6 +50,7 @@ export default function RecordPage() {
   const [trackInfo, setTrackInfo] = useState('')
   const [title, setTitle] = useState(() => params.get('t') || defaultTitle())
   const [showSettings, setShowSettings] = useState(false)
+  const loudRef = useRef<LiveLoudness | null>(null)
   // Horas de grabación que caben en el móvil (como Veo Go, que pide ~6 GB por hora y móvil).
   const [hoursLeft, setHoursLeft] = useState<number | null>(null)
   useEffect(() => {
@@ -136,6 +138,14 @@ export default function RecordPage() {
     const stream = streamRef.current
     if (!stream) return
     setError(null)
+    // El medidor de ruido se crea ya, dentro del toque (si no, el navegador no lo deja arrancar).
+    let live: LiveLoudness | null = null
+    try {
+      if (stream.getAudioTracks().length) live = new LiveLoudness(stream)
+    } catch {
+      live = null
+    }
+    loudRef.current = live
     try {
       if (typeof MediaRecorder === 'undefined') throw new Error('Este navegador no permite grabar vídeo')
       await store.persist()
@@ -175,6 +185,7 @@ export default function RecordPage() {
             meta.chunks += 1
             meta.bytes += blob.size
             meta.duration = (Date.now() - t0) / 1000
+            if (live) meta.loudness = { step: LOUD_STEP, db: live.db }
             await store.saveMatch(meta)
             setBytes(meta.bytes)
           } catch (err) {
@@ -197,6 +208,8 @@ export default function RecordPage() {
       setShowQr(false)
       releaseScreen.current = await keepScreenOn()
     } catch (e) {
+      live?.stop()
+      loudRef.current = null
       setError(errorText(e))
     }
   }
@@ -219,6 +232,11 @@ export default function RecordPage() {
     streamRef.current?.getTracks().forEach((t) => t.stop())
     meta.finished = true
     meta.duration = duration
+    if (loudRef.current) {
+      meta.loudness = { step: LOUD_STEP, db: loudRef.current.db }
+      loudRef.current.stop()
+      loudRef.current = null
+    }
     await store.saveMatch(meta)
     navigate(`/partidos/${meta.id}`, { replace: true })
   }

@@ -171,3 +171,9 @@ input[type=checkbox] { accent-color: var(--accent); width: 18px; height: 18px; }
 .pair-card { display: grid; grid-template-columns: 150px 1fr; gap: 14px; align-items: start; max-width: 560px; }
 .pair-qr { width: 150px; height: 150px; border-radius: 8px; display: block; }
 @media (max-width: 420px) { .pair-card { grid-template-columns: 1fr; } .pair-qr { margin: 0 auto; } }
+.moments { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 340px; overflow: auto; }
+.moments li { display: flex; gap: 6px; align-items: center; }
+.moments li.gol .moment-main { border-color: var(--accent); }
+.moment-main { flex: 1; min-width: 0; display: grid; grid-template-columns: auto auto 1fr; gap: 8px; align-items: center; text-align: left; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.1); border-radius: 10px; padding: 8px 10px; color: inherit; cursor: pointer; }
+.moment-main .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.moment-time { font-variant-numeric: tabular-nums; font-weight: 650; }
