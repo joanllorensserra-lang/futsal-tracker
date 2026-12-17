@@ -42,10 +42,9 @@ Wi-Fi del móvil y conecta el ordenador a ella.
 
 ### Opción A — GitHub Actions (sin instalar nada)
 
-El workflow `.github/workflows/futsal-tracker-apps.yml` compila el APK cada vez que se sube un
-cambio de `futsal-tracker/frontend/` a la rama `futsal-tracker` o `main` (o a mano con *Run workflow*).
+El workflow `.github/workflows/apps.yml` compila el APK cada vez que se sube un cambio de `frontend/` a la rama `main` (o a mano con *Run workflow*).
 
-1. GitHub → pestaña **Actions** → *Futsal Tracker - apps nativas* → el último run en verde.
+1. GitHub → pestaña **Actions** → *Apps nativas* → el último run en verde.
 2. Sección **Artifacts** → `futsal-tracker-apk` → descarga y descomprime: `FutsalTracker.apk`.
 3. Pásalo al móvil Android y ábrelo. Android pedirá permitir *instalar apps de origen desconocido*
    para la app con la que lo abras (Archivos, Drive...).
@@ -53,7 +52,7 @@ cambio de `futsal-tracker/frontend/` a la rama `futsal-tracker` o `main` (o a ma
 ### Opción B — Android Studio
 
 ```bash
-cd futsal-tracker/frontend
+cd frontend
 npm install
 npm run android        # compila la web, sincroniza y abre Android Studio
 ```
@@ -64,7 +63,7 @@ En Android Studio: conecta el móvil por USB (con *Depuración USB* activada) y 
 Apple no permite instalar apps sin firmarlas, así que hace falta un **Mac con Xcode**:
 
 ```bash
-cd futsal-tracker/frontend
+cd frontend
 npm install
 npm run ios            # compila la web, sincroniza y abre Xcode
 ```

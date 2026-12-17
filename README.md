@@ -77,7 +77,7 @@ o `winget install ffmpeg`).
 ### 1. Backend (en el ordenador)
 
 ```bash
-cd futsal-tracker/backend
+cd backend
 python -m venv .venv
 source .venv/bin/activate              # Windows: .venv\Scripts\activate
 
@@ -97,7 +97,7 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 **Desarrollo** (recarga en caliente):
 
 ```bash
-cd futsal-tracker/frontend
+cd frontend
 npm install
 npm run dev
 ```
@@ -186,6 +186,4 @@ Medido en este entorno: CPU de 4 núcleos, yolo11n ONNX a 1280 px → ~9 fps de 
 | Sincronizar 2 móviles con precisión de ms (fase 2) | Aproximado | ✅ (relojes + timestamps de fotograma) |
 | Detección en el propio móvil | ❌ (muy lenta) | ✅ (CoreML / TFLite) |
 
-Recomendación: mantener este backend y, para la fase 2, envolver la app en **Capacitor** (como ya
-hace el proyecto `app/` de este repositorio) con un plugin nativo de cámara. La API del servidor no
-cambia.
+La app ya está empaquetada con **Capacitor** (ver [docs/APP_NATIVA.md](docs/APP_NATIVA.md)); el siguiente paso es un plugin nativo de cámara. La API del servidor no cambia.

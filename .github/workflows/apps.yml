@@ -1,0 +1,89 @@
+name: Apps nativas
+
+# Compila la app nativa de Futsal Tracker (Capacitor).
+#
+# - Android: genera un APK de depuración instalable. Se descarga desde la pestaña "Actions" →
+#   este workflow → el run → sección "Artifacts" → "futsal-tracker-apk" (dura 14 días).
+# - iOS: solo comprueba que el proyecto compila (para el simulador, sin firmar). Para instalarla
+#   en un iPhone hay que firmarla desde Xcode en un Mac (ver docs/APP_NATIVA.md).
+#   Se lanza a mano porque los runners de macOS consumen 10 veces más minutos de Actions.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ios:
+        description: "Comprobar también la compilación de iOS (runner macOS)"
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths:
+      - "frontend/**"
+      - ".github/workflows/apps.yml"
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Compilar la web y copiarla al proyecto Android
+        run: npm run build && npx cap sync android
+
+      - name: Compilar el APK
+        working-directory: frontend/android
+        run: chmod +x gradlew && ./gradlew assembleDebug --no-daemon
+
+      - name: Renombrar el APK
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk FutsalTracker.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: futsal-tracker-apk
+          path: frontend/FutsalTracker.apk
+          retention-days: 14
+
+  ios:
+    if: github.event_name == 'workflow_dispatch' && inputs.ios
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Compilar la web y copiarla al proyecto iOS
+        run: npm run build && npx cap sync ios
+
+      - name: Compilar para el simulador (sin firmar)
+        working-directory: frontend/ios/App
+        run: >
+          xcodebuild -project App.xcodeproj -scheme App -configuration Debug
+          -sdk iphonesimulator -destination 'generic/platform=iOS Simulator'
+          CODE_SIGNING_ALLOWED=NO build
